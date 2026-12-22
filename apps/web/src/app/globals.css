@@ -1,0 +1,116 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * TrialBridge design tokens.
+ *
+ * Visual direction: premium healthcare SaaS. Warm white / soft neutral
+ * backgrounds, deep teal-navy primary, restrained green accents, clear
+ * typography, rounded-but-restrained geometry and subtle shadows.
+ *
+ * Values are space-separated HSL triplets consumed as `hsl(var(--token))`.
+ */
+@layer base {
+  :root {
+    /* Typography: a clean, widely available stack (no network font fetch). */
+    --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
+      Arial, 'Noto Sans', sans-serif;
+
+    /* Surfaces */
+    --background: 40 33% 99%; /* warm white */
+    --foreground: 205 45% 12%; /* deep navy-ink */
+    --card: 0 0% 100%;
+    --card-foreground: 205 45% 12%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 205 45% 12%;
+
+    /* Brand: deep teal-navy */
+    --primary: 193 78% 22%;
+    --primary-foreground: 0 0% 100%;
+    --primary-muted: 193 40% 95%;
+
+    /* Secondary: soft teal-tinted neutral */
+    --secondary: 194 28% 95%;
+    --secondary-foreground: 199 55% 20%;
+
+    /* Accent: subtle green */
+    --accent: 155 48% 38%;
+    --accent-foreground: 0 0% 100%;
+    --accent-soft: 150 40% 94%;
+
+    /* Neutral */
+    --muted: 198 20% 95%;
+    --muted-foreground: 203 16% 42%;
+    --border: 197 22% 89%;
+    --input: 197 22% 86%;
+    --ring: 193 70% 30%;
+
+    /* Destructive */
+    --destructive: 0 68% 46%;
+    --destructive-foreground: 0 0% 100%;
+
+    /* Three-state outcome palette (never a clinical verdict) */
+    --outcome-match: 155 48% 34%;
+    --outcome-match-soft: 150 45% 94%;
+    --outcome-match-foreground: 158 60% 18%;
+
+    --outcome-conflict: 12 70% 45%;
+    --outcome-conflict-soft: 18 75% 95%;
+    --outcome-conflict-foreground: 12 70% 25%;
+
+    --outcome-unknown: 41 78% 40%;
+    --outcome-unknown-soft: 43 90% 95%;
+    --outcome-unknown-foreground: 33 70% 22%;
+
+    --radius: 0.75rem;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Visible, consistent focus states for keyboard users. */
+  :focus-visible {
+    @apply outline-none ring-2 ring-ring ring-offset-2 ring-offset-background;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+    }
+  }
+}
+
+@layer utilities {
+  /* Visually hidden but available to screen readers. */
+  .sr-only-focusable:not(:focus):not(:focus-within) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border-width: 0;
+  }
+}
