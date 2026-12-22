@@ -1,0 +1,192 @@
+"""SQLAlchemy ORM models for normalized clinical trials and locations."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Any
+
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.models.base import Base, JSONType, TimestampMixin, generate_uuid, utc_now
+from app.models.enums import HospitalAvailabilityStatus, RecruitmentStatus
+
+
+class Trial(Base, TimestampMixin):
+    """Normalized clinical trial record preserving full source attribution."""
+
+    __tablename__ = "trials"
+    __table_args__ = (
+        UniqueConstraint("registry_source", "registry_id", name="uq_trials_source_registry_id"),
+        Index("ix_trials_registry_id", "registry_id"),
+        Index("ix_trials_recruitment_status", "recruitment_status"),
+        Index("ix_trials_study_phase", "study_phase"),
+        Index("ix_trials_last_update_post_date", "registry_last_updated_date"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    registry_source: Mapped[str] = mapped_column(String(50), nullable=False)
+    registry_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    secondary_ids: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONType, default=list, nullable=False
+    )
+
+    brief_title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    official_title: Mapped[str] = mapped_column(Text, nullable=False)
+    brief_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    detailed_description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    conditions: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
+    keywords: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
+    interventions: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONType, default=list, nullable=False
+    )
+
+    study_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    study_phase: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    phases: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
+
+    recruitment_status: Mapped[str] = mapped_column(
+        String(40), default=RecruitmentStatus.UNKNOWN.value, nullable=False
+    )
+    raw_status: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    why_stopped: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    eligibility_criteria_raw: Mapped[str | None] = mapped_column(Text, nullable=True)
+    inclusion_criteria: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
+    exclusion_criteria: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
+    sex: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    minimum_age: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    maximum_age: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    healthy_volunteers: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    std_ages: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
+
+    enrollment_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    enrollment_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+    lead_sponsor_name: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    lead_sponsor_class: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    collaborators: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONType, default=list, nullable=False
+    )
+    central_contacts: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONType, default=list, nullable=False
+    )
+    overall_officials: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONType, default=list, nullable=False
+    )
+
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    start_date_raw: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    start_date_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+    primary_completion_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    primary_completion_date_raw: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    primary_completion_date_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+    completion_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    completion_date_raw: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    completion_date_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+    registry_first_posted_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    registry_last_updated_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    registry_last_updated_raw: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    registry_status_verified_date: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+    has_results: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    registry_url: Mapped[str] = mapped_column(String(512), nullable=False)
+
+    last_fetched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    raw_payload: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+
+    locations: Mapped[list[TrialLocation]] = relationship(
+        back_populates="trial",
+        cascade="all, delete-orphan",
+        order_by="TrialLocation.country, TrialLocation.city, TrialLocation.facility_name",
+    )
+    status_history: Mapped[list[TrialStatusHistory]] = relationship(
+        back_populates="trial",
+        cascade="all, delete-orphan",
+        order_by="TrialStatusHistory.changed_at.desc()",
+    )
+
+
+class TrialLocation(Base, TimestampMixin):
+    """Hospital / research site location for a clinical trial."""
+
+    __tablename__ = "trial_locations"
+    __table_args__ = (
+        Index("ix_trial_locations_trial_id", "trial_id"),
+        Index("ix_trial_locations_country", "country"),
+        Index("ix_trial_locations_city", "city"),
+        Index("ix_trial_locations_hospital_availability", "hospital_availability_status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    trial_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("trials.id", ondelete="CASCADE"), nullable=False
+    )
+    facility_name: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    city: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    state: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    postal_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    country: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    # Site-level status as reported by the registry (may be absent).
+    registry_site_status: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # Actual hospital-level participant availability — MUST remain UNVERIFIED
+    # unless confirmed through an authorised source.
+    hospital_availability_status: Mapped[str] = mapped_column(
+        String(32),
+        default=HospitalAvailabilityStatus.UNVERIFIED.value,
+        nullable=False,
+    )
+    availability_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    contacts: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list, nullable=False)
+
+    trial: Mapped[Trial] = relationship(back_populates="locations")
+
+
+class TrialStatusHistory(Base):
+    """Immutable audit trail of trial recruitment status changes."""
+
+    __tablename__ = "trial_status_history"
+    __table_args__ = (
+        Index("ix_trial_status_history_trial_id", "trial_id"),
+        Index("ix_trial_status_history_changed_at", "changed_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    trial_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("trials.id", ondelete="CASCADE"), nullable=False
+    )
+    previous_status: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    new_status: Mapped[str] = mapped_column(String(40), nullable=False)
+    registry_last_updated_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    sync_run_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("sync_runs.id", ondelete="SET NULL"), nullable=True
+    )
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+    trial: Mapped[Trial] = relationship(back_populates="status_history")

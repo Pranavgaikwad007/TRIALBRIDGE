@@ -1,0 +1,12 @@
+"""Aggregated API v1 router."""
+
+from fastapi import APIRouter
+
+from app.api.v1.admin import router as admin_router
+from app.api.v1.registries import router as registries_router
+from app.api.v1.trials import router as trials_router
+
+api_v1_router = APIRouter(prefix="/api/v1")
+api_v1_router.include_router(trials_router)
+api_v1_router.include_router(registries_router)
+api_v1_router.include_router(admin_router)
