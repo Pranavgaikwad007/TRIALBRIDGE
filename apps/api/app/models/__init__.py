@@ -1,5 +1,14 @@
 """Export SQLAlchemy models so Alembic metadata discovery sees every table."""
 
+from app.models.auth import (
+    AccountDeletionRequest,
+    AuditEvent,
+    AuthSession,
+    ConsentRecord,
+    OneTimeToken,
+    ResearcherPatientGrant,
+    UserAccount,
+)
 from app.models.base import Base
 from app.models.eligibility import (
     EligibilityCriterionResult,
@@ -10,9 +19,12 @@ from app.models.eligibility import (
     TrialEligibilityCriterion,
 )
 from app.models.enums import (
+    AuditOutcome,
+    ConsentPurpose,
     CriterionCategory,
     CriterionClassification,
     CriterionOperator,
+    DeletionRequestStatus,
     DocumentVariant,
     EvaluationMethod,
     EvaluationOutcome,
@@ -35,6 +47,7 @@ from app.models.enums import (
     SiteVerificationStatus,
     SyncRunStatus,
     SyncTrigger,
+    UserRole,
 )
 from app.models.geocode_cache import GeocodeCache
 from app.models.registry_sync import RegistrySource, SyncFailure, SyncRun
@@ -47,10 +60,17 @@ from app.models.trial_intelligence import (
 )
 
 __all__ = [
+    "AccountDeletionRequest",
+    "AuditEvent",
+    "AuditOutcome",
+    "AuthSession",
     "Base",
+    "ConsentPurpose",
+    "ConsentRecord",
     "CriterionCategory",
     "CriterionClassification",
     "CriterionOperator",
+    "DeletionRequestStatus",
     "DocumentVariant",
     "EligibilityCriterionResult",
     "EligibilityEvaluation",
@@ -69,6 +89,7 @@ __all__ = [
     "HospitalAvailabilityStatus",
     "IndexRecordStatus",
     "IndexRunStatus",
+    "OneTimeToken",
     "PatientFactType",
     "PatientMedicalFact",
     "PatientProfile",
@@ -77,6 +98,7 @@ __all__ = [
     "RegistryCode",
     "RegistryIntegrationStatus",
     "RegistrySource",
+    "ResearcherPatientGrant",
     "SemanticIndexRun",
     "SiteVerificationStatus",
     "SyncFailure",
@@ -91,4 +113,6 @@ __all__ = [
     "TrialSiteVerification",
     "TrialSource",
     "TrialStatusHistory",
+    "UserAccount",
+    "UserRole",
 ]

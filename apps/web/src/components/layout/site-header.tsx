@@ -52,7 +52,10 @@ export function SiteHeader() {
 
         <div className="hidden items-center gap-2 md:flex">
           <Button asChild variant="ghost" size="sm">
-            <Link href="/app/dashboard">Dashboard</Link>
+            <Link href="/login">Sign in</Link>
+          </Button>
+          <Button asChild variant="ghost" size="sm">
+            <Link href="/app/account">Account</Link>
           </Button>
           <Button asChild size="sm">
             <Link href="/trials">Explore Clinical Trials</Link>

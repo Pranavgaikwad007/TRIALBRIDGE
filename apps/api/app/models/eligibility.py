@@ -65,6 +65,10 @@ class PatientProfile(Base, TimestampMixin):
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    # Owning user account (Phase 08). Nullable only for legacy API-key-scoped profiles.
+    owner_user_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("user_accounts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     # Pseudonymous, caller-supplied reference. Never a patient name.
     external_ref: Mapped[str | None] = mapped_column(String(160), nullable=True)
     # Optional human label for a synthetic/development profile. Not for real identities.

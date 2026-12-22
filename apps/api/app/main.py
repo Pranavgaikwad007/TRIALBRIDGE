@@ -5,13 +5,15 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api.v1.health import router as health_router
 from app.api.v1.router import api_v1_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
+from app.core.middleware import SecurityMiddleware
 from app.services.sync_scheduler import SyncScheduler
 
 
@@ -44,13 +46,35 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    application.add_middleware(SecurityMiddleware, settings=settings)
+
     if settings.cors_origins:
-        application.add_middleware(
-            CORSMiddleware,
-            allow_origins=settings.cors_origins,
-            allow_credentials=True,
-            allow_methods=["GET", "POST", "OPTIONS"],
-            allow_headers=["*"],
+        allowed_origins = (
+            [origin for origin in settings.cors_origins if origin != "*"]
+            if settings.is_production
+            else settings.cors_origins
+        )
+        if allowed_origins:
+            application.add_middleware(
+                CORSMiddleware,
+                allow_origins=allowed_origins,
+                allow_credentials=True,
+                allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+                allow_headers=[
+                    "Authorization",
+                    "Content-Type",
+                    "Accept",
+                    "X-CSRF-Token",
+                    "X-Admin-API-Key",
+                    "X-Patient-API-Key",
+                ],
+            )
+
+    @application.exception_handler(Exception)
+    async def _safe_exception_handler(_request: Request, _exc: Exception) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": "An internal server error occurred."},
         )
 
     application.include_router(health_router)

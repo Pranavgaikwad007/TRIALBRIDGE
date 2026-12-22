@@ -207,6 +207,29 @@ class Settings(BaseSettings):
     # Age (days) after which a site record's verification is considered STALE.
     site_verification_stale_days: int = Field(default=365, ge=1)
 
+    # ------------------------------------------------------------------
+    # Authentication, authorization, privacy & security (Phase 08)
+    # ------------------------------------------------------------------
+    auth_jwt_secret: str | None = None
+    auth_jwt_issuer: str = "trialbridge"
+    auth_access_token_minutes: int = Field(default=15, ge=1, le=60)
+    auth_refresh_token_days: int = Field(default=14, ge=1, le=90)
+    auth_password_reset_minutes: int = Field(default=30, ge=5, le=120)
+    auth_email_verification_hours: int = Field(default=24, ge=1, le=168)
+    auth_max_failed_logins: int = Field(default=5, ge=3, le=20)
+    auth_lockout_minutes: int = Field(default=15, ge=1, le=120)
+    auth_cookie_secure: bool | None = None
+    auth_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+    # Optional Fernet key for encrypting sensitive fields at rest.
+    field_encryption_key: str | None = None
+    # Rate limiting & request size limits.
+    rate_limit_enabled: bool = True
+    auth_rate_limit_requests: int = Field(default=30, ge=1, le=1000)
+    auth_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    max_request_body_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
+    # Allow returning reset/verification tokens ONLY in development/test for local verification.
+    auth_expose_dev_tokens: bool = False
+
     @field_validator(
         "sync_alert_webhook_url",
         "embedding_model_version",
@@ -272,6 +295,8 @@ class Settings(BaseSettings):
         "admin_api_key",
         "patient_data_api_key",
         "eligibility_llm_api_key",
+        "auth_jwt_secret",
+        "field_encryption_key",
         mode="before",
     )
     @classmethod

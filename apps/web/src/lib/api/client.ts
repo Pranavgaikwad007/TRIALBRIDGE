@@ -62,6 +62,14 @@ export interface ApiRequestOptions extends Omit<RequestInit, 'body'> {
 }
 
 const DEFAULT_TIMEOUT_MS = 20_000;
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+function readCookie(name: string): string | null {
+  if (typeof document === 'undefined') return null;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = document.cookie.match(new RegExp(`(?:^|; )${escaped}=([^;]*)`));
+  return match ? decodeURIComponent(match[1]) : null;
+}
 
 function buildUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) return path;
@@ -108,10 +116,17 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     if (key) finalHeaders.set('X-Patient-API-Key', key);
   }
 
+  const method = (rest.method ?? 'GET').toUpperCase();
+  if (!SAFE_METHODS.has(method) && !finalHeaders.has('X-CSRF-Token')) {
+    const csrfToken = readCookie('tb_csrf');
+    if (csrfToken) finalHeaders.set('X-CSRF-Token', csrfToken);
+  }
+
   let response: Response;
   try {
     response = await fetch(buildUrl(path), {
       ...rest,
+      credentials: rest.credentials ?? 'include',
       headers: finalHeaders,
       body: json !== undefined ? JSON.stringify(json) : undefined,
       signal: controller.signal,

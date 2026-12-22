@@ -341,3 +341,43 @@ class EvidenceType(StrEnum):
     CRITERION_TEXT = "CRITERION_TEXT"
     MISSING_INFORMATION = "MISSING_INFORMATION"
     UNSUPPORTED = "UNSUPPORTED"
+
+
+# ---------------------------------------------------------------------------
+# Phase 08: Authentication, Authorization, Privacy & Security
+# ---------------------------------------------------------------------------
+
+
+class UserRole(StrEnum):
+    """Role-based access control roles enforced on the backend."""
+
+    PATIENT = "PATIENT"
+    ADMIN = "ADMIN"
+    CLINICAL_RESEARCHER = "CLINICAL_RESEARCHER"
+    SYSTEM_SERVICE = "SYSTEM_SERVICE"
+
+
+class ConsentPurpose(StrEnum):
+    """Independent consent purposes (never bundled into one checkbox)."""
+
+    PRIVACY_POLICY = "PRIVACY_POLICY"
+    TERMS_OF_SERVICE = "TERMS_OF_SERVICE"
+    MEDICAL_DATA_PROCESSING = "MEDICAL_DATA_PROCESSING"
+    RESEARCH_SHARING = "RESEARCH_SHARING"
+
+
+class AuditOutcome(StrEnum):
+    """Outcome of an audited security-relevant operation."""
+
+    SUCCESS = "SUCCESS"
+    FAILURE = "FAILURE"
+    DENIED = "DENIED"
+
+
+class DeletionRequestStatus(StrEnum):
+    """Lifecycle status of a controlled account deletion request."""
+
+    PENDING = "PENDING"
+    IN_REVIEW = "IN_REVIEW"
+    COMPLETED = "COMPLETED"
+    REJECTED = "REJECTED"
