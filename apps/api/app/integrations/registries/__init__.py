@@ -2,6 +2,7 @@
 
 from app.integrations.registries.base import (
     BaseRegistryConnector,
+    RegistryCapabilities,
     RegistrySearchPage,
     RegistrySearchParams,
 )
@@ -15,12 +16,15 @@ from app.integrations.registries.exceptions import (
     RegistryResponseError,
     RegistryTimeoutError,
 )
+from app.integrations.registries.registry import build_connector, known_registry_codes
+from app.integrations.registries.who_ictrp import WHOICTRPConnector
 
 __all__ = [
     "BaseRegistryConnector",
     "CTRIConnector",
     "ClinicalTrialsGovConnector",
     "RegistryAPIError",
+    "RegistryCapabilities",
     "RegistryIntegrationPendingError",
     "RegistryNotFoundError",
     "RegistryRateLimitError",
@@ -28,4 +32,7 @@ __all__ = [
     "RegistrySearchPage",
     "RegistrySearchParams",
     "RegistryTimeoutError",
+    "WHOICTRPConnector",
+    "build_connector",
+    "known_registry_codes",
 ]

@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import HospitalAvailabilityStatus, RecruitmentStatus
+from app.models.enums import FreshnessStatus, HospitalAvailabilityStatus, RecruitmentStatus
 
 
 class ContactInfo(BaseModel):
@@ -135,6 +135,54 @@ class TrialStatusHistoryResponse(BaseModel):
     changed_at: datetime
 
 
+class TrialChangeHistoryResponse(BaseModel):
+    """API response schema for a tracked field-level change record."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    field_name: str
+    change_type: str
+    previous_value: Any = None
+    new_value: Any = None
+    registry_last_updated_date: date | None = None
+    detected_at: datetime
+
+
+class TrialSourceResponse(BaseModel):
+    """API response schema for one registry registration of a trial."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    registry_code: str
+    registry_id: str
+    source_url: str
+    is_primary: bool
+    source_last_updated_date: date | None = None
+    first_seen_at: datetime
+    last_seen_at: datetime
+
+
+class TrialFreshnessResponse(BaseModel):
+    """Internal data-freshness classification and provenance timestamps.
+
+    These values describe how recently TrialBridge aligned the record with its
+    source registry. They are NOT medical, recruitment, or participant-availability
+    statuses and must never be presented as such.
+    """
+
+    status: FreshnessStatus
+    explanation: str
+    registry_last_updated_date: date | None = None
+    registry_last_updated_raw: str | None = None
+    last_checked_at: datetime
+    last_successful_ingestion_at: datetime
+    data_source: str
+    source_url: str
+    source_available: bool
+
+
 class TrialSummaryResponse(BaseModel):
     """Compact trial record for list and search responses."""
 
@@ -163,6 +211,7 @@ class TrialSummaryResponse(BaseModel):
     registry_last_updated_raw: str | None = None
     last_fetched_at: datetime
     registry_url: str
+    freshness: TrialFreshnessResponse | None = None
 
 
 class TrialDetailResponse(BaseModel):
@@ -218,6 +267,10 @@ class TrialDetailResponse(BaseModel):
     has_results: bool
     registry_url: str
     last_fetched_at: datetime
+    last_ingested_at: datetime
     content_hash: str
     locations: list[TrialLocationResponse] = Field(default_factory=list)
     status_history: list[TrialStatusHistoryResponse] = Field(default_factory=list)
+    change_history: list[TrialChangeHistoryResponse] = Field(default_factory=list)
+    sources: list[TrialSourceResponse] = Field(default_factory=list)
+    freshness: TrialFreshnessResponse | None = None

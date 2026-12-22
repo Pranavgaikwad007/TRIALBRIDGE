@@ -6,15 +6,24 @@ import math
 
 from sqlalchemy.orm import Session
 
+from app.core.config import Settings, get_settings
+from app.models.base import utc_now
+from app.models.enums import SyncRunStatus
+from app.models.registry_sync import RegistrySource
 from app.models.trial import Trial
 from app.repositories.registry_sync_repository import RegistrySyncRepository
 from app.repositories.trial_repository import TrialRepository
 from app.schemas.common import PaginatedResponse
 from app.schemas.registry import RegistryStatusResponse, SyncRunSummary
-from app.schemas.trial import TrialDetailResponse, TrialSummaryResponse
+from app.schemas.trial import (
+    TrialDetailResponse,
+    TrialFreshnessResponse,
+    TrialSummaryResponse,
+)
+from app.services.freshness_service import FRESHNESS_EXPLANATIONS, classify_trial_freshness
 
 
-def _to_summary(trial: Trial) -> TrialSummaryResponse:
+def _to_summary(trial: Trial, freshness: TrialFreshnessResponse) -> TrialSummaryResponse:
     countries = sorted({loc.country for loc in trial.locations if loc.country})
     return TrialSummaryResponse(
         id=trial.id,
@@ -36,15 +45,56 @@ def _to_summary(trial: Trial) -> TrialSummaryResponse:
         registry_last_updated_raw=trial.registry_last_updated_raw,
         last_fetched_at=trial.last_fetched_at,
         registry_url=trial.registry_url,
+        freshness=freshness,
     )
 
 
 class TrialService:
     """Read-side service translating ORM models to API response schemas."""
 
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, settings: Settings | None = None) -> None:
+        self.session = session
+        self.settings = settings or get_settings()
         self.trial_repo = TrialRepository(session)
         self.sync_repo = RegistrySyncRepository(session)
+        self._source_available_cache: dict[str, bool] = {}
+
+    def _source_available(self, registry_code: str) -> bool:
+        """Whether the trial's source registry was reachable during its last sync."""
+        cached = self._source_available_cache.get(registry_code)
+        if cached is not None:
+            return cached
+        source = self.session.get(RegistrySource, registry_code)
+        available = True
+        if source is not None:
+            latest = self.sync_repo.get_latest_run(registry_code)
+            if not source.is_enabled:
+                available = False
+            elif latest is not None and latest.status == SyncRunStatus.FAILED.value:
+                available = False
+        self._source_available_cache[registry_code] = available
+        return available
+
+    def _freshness_for(self, trial: Trial) -> TrialFreshnessResponse:
+        source_available = self._source_available(trial.registry_source)
+        status = classify_trial_freshness(
+            trial,
+            now=utc_now(),
+            source_available=source_available,
+            fresh_days=self.settings.freshness_fresh_days,
+            revalidation_days=self.settings.freshness_revalidation_days,
+        )
+        return TrialFreshnessResponse(
+            status=status,
+            explanation=FRESHNESS_EXPLANATIONS[status],
+            registry_last_updated_date=trial.registry_last_updated_date,
+            registry_last_updated_raw=trial.registry_last_updated_raw,
+            last_checked_at=trial.last_fetched_at,
+            last_successful_ingestion_at=trial.last_ingested_at,
+            data_source=trial.registry_source,
+            source_url=trial.registry_url,
+            source_available=source_available,
+        )
 
     def list_trials(
         self,
@@ -74,7 +124,7 @@ class TrialService:
         )
         total_pages = math.ceil(total / page_size) if total > 0 else 0
         return PaginatedResponse(
-            items=[_to_summary(trial) for trial in trials],
+            items=[_to_summary(trial, self._freshness_for(trial)) for trial in trials],
             total=total,
             page=page,
             page_size=page_size,
@@ -91,7 +141,9 @@ class TrialService:
         )
         if trial is None:
             return None
-        return TrialDetailResponse.model_validate(trial)
+        detail = TrialDetailResponse.model_validate(trial)
+        detail.freshness = self._freshness_for(trial)
+        return detail
 
     def get_registry_statuses(self) -> list[RegistryStatusResponse]:
         sources = self.sync_repo.list_registries()

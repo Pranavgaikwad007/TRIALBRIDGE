@@ -9,10 +9,21 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.models.base import utc_now
 from app.models.enums import HospitalAvailabilityStatus
+from app.models.registry_sync import RegistrySource
 from app.models.trial import Trial, TrialLocation, TrialStatusHistory
+from app.models.trial_intelligence import TrialChangeHistory, TrialSource
 from app.schemas.trial import NormalizedTrial
+from app.services.change_detection import detect_changes
 
 UpsertAction = Literal["inserted", "updated", "unchanged"]
+
+# Fallback display names used only when a registry source row does not yet exist
+# (the ingestion service normally seeds these via RegistrySyncRepository).
+_REGISTRY_DISPLAY_NAMES: dict[str, str] = {
+    "clinicaltrials_gov": "ClinicalTrials.gov",
+    "ctri": "Clinical Trials Registry - India (CTRI)",
+    "who_ictrp": "WHO ICTRP",
+}
 
 
 class TrialRepository:
@@ -20,6 +31,19 @@ class TrialRepository:
 
     def __init__(self, session: Session) -> None:
         self.session = session
+
+    def _ensure_registry_source(self, registry_code: str) -> None:
+        """Ensure a registry_sources row exists so trial_sources FK inserts are valid."""
+        if self.session.get(RegistrySource, registry_code) is None:
+            self.session.add(
+                RegistrySource(
+                    code=registry_code,
+                    display_name=_REGISTRY_DISPLAY_NAMES.get(registry_code, registry_code),
+                    base_url="",
+                    is_enabled=True,
+                )
+            )
+            self.session.flush()
 
     def get_by_registry_id(
         self,
@@ -35,8 +59,41 @@ class TrialRepository:
             stmt = stmt.options(
                 selectinload(Trial.locations),
                 selectinload(Trial.status_history),
+                selectinload(Trial.sources),
+                selectinload(Trial.change_history),
             )
         return self.session.execute(stmt).scalar_one_or_none()
+
+    def _link_source(self, trial: Trial, normalized: NormalizedTrial) -> None:
+        """Create or refresh the trial_sources provenance row for this registration."""
+        now = utc_now()
+        existing_source = next(
+            (
+                source
+                for source in trial.sources
+                if source.registry_code == normalized.registry_source
+                and source.registry_id == normalized.registry_id
+            ),
+            None,
+        )
+        if existing_source is None:
+            # Append through the relationship (not session.add) so the in-memory
+            # collection stays consistent across repeated upserts in one session.
+            trial.sources.append(
+                TrialSource(
+                    registry_code=normalized.registry_source,
+                    registry_id=normalized.registry_id,
+                    source_url=normalized.registry_url,
+                    is_primary=True,
+                    source_last_updated_date=normalized.registry_last_updated_date,
+                    first_seen_at=now,
+                    last_seen_at=now,
+                )
+            )
+            return
+        existing_source.source_url = normalized.registry_url
+        existing_source.source_last_updated_date = normalized.registry_last_updated_date
+        existing_source.last_seen_at = now
 
     def upsert(
         self,
@@ -46,6 +103,7 @@ class TrialRepository:
     ) -> tuple[Trial, UpsertAction]:
         """Insert a new trial, update when content changes, or mark unchanged."""
         now = utc_now()
+        self._ensure_registry_source(normalized.registry_source)
         existing = self.get_by_registry_id(
             normalized.registry_id,
             registry_source=normalized.registry_source,
@@ -101,6 +159,7 @@ class TrialRepository:
                 has_results=normalized.has_results,
                 registry_url=normalized.registry_url,
                 last_fetched_at=now,
+                last_ingested_at=now,
                 content_hash=normalized.content_hash,
                 raw_payload=normalized.raw_payload,
             )
@@ -136,16 +195,22 @@ class TrialRepository:
                 )
             )
             self.session.flush()
+            self._link_source(trial, normalized)
+            self.session.flush()
             return trial, "inserted"
 
         # Always record the latest successful fetch timestamp.
         existing.last_fetched_at = now
         if existing.content_hash == normalized.content_hash:
+            self._link_source(existing, normalized)
             self.session.flush()
             return existing, "unchanged"
 
         previous_status = existing.recruitment_status
         new_status = normalized.recruitment_status.value
+        # Diff substantive fields BEFORE mutating the ORM object so previous
+        # values reflect the stored record.
+        changes = detect_changes(existing, normalized)
 
         existing.secondary_ids = normalized.secondary_ids
         existing.brief_title = normalized.brief_title
@@ -191,6 +256,7 @@ class TrialRepository:
         existing.registry_status_verified_date = normalized.registry_status_verified_date
         existing.has_results = normalized.has_results
         existing.registry_url = normalized.registry_url
+        existing.last_ingested_at = now
         existing.content_hash = normalized.content_hash
         existing.raw_payload = normalized.raw_payload
 
@@ -248,6 +314,20 @@ class TrialRepository:
                 )
             )
 
+        for change in changes:
+            existing.change_history.append(
+                TrialChangeHistory(
+                    sync_run_id=sync_run_id,
+                    field_name=change.field_name,
+                    change_type=change.change_type,
+                    previous_value=change.previous_value,
+                    new_value=change.new_value,
+                    registry_last_updated_date=normalized.registry_last_updated_date,
+                    detected_at=now,
+                )
+            )
+
+        self._link_source(existing, normalized)
         self.session.flush()
         return existing, "updated"
 

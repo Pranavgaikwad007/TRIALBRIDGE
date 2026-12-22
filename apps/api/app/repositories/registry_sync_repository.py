@@ -5,13 +5,14 @@ from __future__ import annotations
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.models.base import utc_now
 from app.models.enums import (
     RegistryCode,
     RegistryIntegrationStatus,
     SyncRunStatus,
+    SyncTrigger,
 )
 from app.models.registry_sync import RegistrySource, SyncFailure, SyncRun
 
@@ -70,7 +71,13 @@ class RegistrySyncRepository:
         )
         return self.session.execute(stmt).scalar_one_or_none()
 
-    def start_run(self, registry_code: str, query_params: dict[str, Any]) -> SyncRun:
+    def start_run(
+        self,
+        registry_code: str,
+        query_params: dict[str, Any],
+        *,
+        trigger: SyncTrigger = SyncTrigger.MANUAL,
+    ) -> SyncRun:
         self.ensure_default_registries()
         now = utc_now()
         source = self.session.get(RegistrySource, registry_code)
@@ -79,12 +86,36 @@ class RegistrySyncRepository:
         run = SyncRun(
             registry_code=registry_code,
             status=SyncRunStatus.RUNNING.value,
+            trigger=trigger.value,
             query_params=query_params,
             started_at=now,
         )
         self.session.add(run)
         self.session.flush()
         return run
+
+    def list_recent_runs(
+        self, *, registry_code: str | None = None, limit: int = 20
+    ) -> list[SyncRun]:
+        """Return the most recent synchronization runs, optionally per registry."""
+        stmt = select(SyncRun).order_by(SyncRun.started_at.desc()).limit(limit)
+        if registry_code:
+            stmt = stmt.where(SyncRun.registry_code == registry_code)
+        return list(self.session.execute(stmt).scalars().all())
+
+    def list_recent_failures(
+        self, *, registry_code: str | None = None, limit: int = 50
+    ) -> list[SyncFailure]:
+        """Return the most recent sync failures, optionally filtered by registry."""
+        stmt = (
+            select(SyncFailure)
+            .options(selectinload(SyncFailure.sync_run))
+            .order_by(SyncFailure.occurred_at.desc())
+            .limit(limit)
+        )
+        if registry_code:
+            stmt = stmt.join(SyncRun).where(SyncRun.registry_code == registry_code)
+        return list(self.session.execute(stmt).scalars().all())
 
     def record_failure(
         self,

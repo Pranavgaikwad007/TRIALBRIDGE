@@ -9,7 +9,7 @@ from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Te
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, JSONType, TimestampMixin, generate_uuid, utc_now
-from app.models.enums import RegistryIntegrationStatus, SyncRunStatus
+from app.models.enums import RegistryIntegrationStatus, SyncRunStatus, SyncTrigger
 
 
 class RegistrySource(Base, TimestampMixin):
@@ -57,6 +57,9 @@ class SyncRun(Base):
     )
     status: Mapped[str] = mapped_column(
         String(40), default=SyncRunStatus.RUNNING.value, nullable=False
+    )
+    trigger: Mapped[str] = mapped_column(
+        String(20), default=SyncTrigger.MANUAL.value, nullable=False
     )
     query_params: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
 

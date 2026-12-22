@@ -1,14 +1,17 @@
 """Pending adapter placeholder for Clinical Trials Registry - India (CTRI).
 
-Official portal: https://ctri.nic.in/
+Official portal: https://ctri.nic.in/  (also mirrored at https://ctri.icmr.org.in/)
+Administered by: ICMR - National Institute for Medical Statistics (NIMS)
 
-IMPORTANT COMPLIANCE NOTES:
-- CTRI does not currently provide a confirmed public REST API for TrialBridge.
-- Do NOT bypass CAPTCHA or implement unauthorised scraping against ctri.nic.in.
-- Authorised structured-data access (e.g., official export agreements, WHO ICTRP
-  structured feeds, or formal ICMR-NIMS API access) must be investigated and
-  approved before enabling this connector.
-See docs/ctri-integration.md for full details.
+IMPORTANT COMPLIANCE NOTES (investigated Phase 02):
+- CTRI exposes a free public *web search* interface but publishes **no documented
+  public REST API** for automated ingestion.
+- CTRI records are redistributed through the WHO ICTRP dataset, so an authorised
+  path exists via WHO ICTRP bulk downloads rather than by scraping CTRI directly.
+- Do NOT bypass CAPTCHA or implement unauthorised scraping of ctri.nic.in.
+- Authorised structured-data access (formal ICMR-NIMS data request, or the
+  WHO ICTRP dataset) must be arranged before enabling this connector.
+See docs/ctri-integration.md for the full investigation.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from typing import Any
 
 from app.integrations.registries.base import (
     BaseRegistryConnector,
+    RegistryCapabilities,
     RegistrySearchPage,
     RegistrySearchParams,
 )
@@ -37,6 +41,17 @@ class CTRIConnector(BaseRegistryConnector):
     display_name = "Clinical Trials Registry - India (CTRI)"
     base_url = "https://ctri.nic.in/"
     integration_status = RegistryIntegrationStatus.PENDING_AUTHORIZED_ACCESS
+    capabilities = RegistryCapabilities()
+    unsupported_operations = (
+        "SEARCH_STUDIES: no documented public REST API.",
+        "FETCH_STUDY: no documented public REST API.",
+        "INCREMENTAL_BY_UPDATE_DATE: no automated change feed.",
+        "BULK_EXPORT: no direct public bulk endpoint (use WHO ICTRP dataset instead).",
+    )
+    limitations = (
+        "Public web search only; automated ingestion requires authorised access "
+        "or the WHO ICTRP redistributed dataset."
+    )
 
     def search_studies(self, params: RegistrySearchParams) -> RegistrySearchPage:
         raise RegistryIntegrationPendingError(

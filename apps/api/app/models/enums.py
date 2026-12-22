@@ -10,6 +10,7 @@ class RegistryCode(StrEnum):
 
     CLINICALTRIALS_GOV = "clinicaltrials_gov"
     CTRI = "ctri"
+    WHO_ICTRP = "who_ictrp"
 
 
 class RecruitmentStatus(StrEnum):
@@ -81,3 +82,41 @@ class SyncRunStatus(StrEnum):
     COMPLETED = "COMPLETED"
     COMPLETED_WITH_ERRORS = "COMPLETED_WITH_ERRORS"
     FAILED = "FAILED"
+
+
+class SyncTrigger(StrEnum):
+    """How a synchronization run was initiated."""
+
+    MANUAL = "MANUAL"
+    SCHEDULED = "SCHEDULED"
+    CLI = "CLI"
+
+
+class FreshnessStatus(StrEnum):
+    """Internal data-freshness classification for a stored trial record.
+
+    These values describe how recently TrialBridge has aligned a record with its
+    source registry. They are NOT medical or recruitment statuses and must never
+    be presented as participant availability.
+    """
+
+    FRESH = "FRESH"
+    NEEDS_REVALIDATION = "NEEDS_REVALIDATION"
+    STALE = "STALE"
+    SOURCE_UNAVAILABLE = "SOURCE_UNAVAILABLE"
+
+
+class RegistryCapability(StrEnum):
+    """Capabilities a registry adapter may or may not support.
+
+    Registries do not share identical capabilities; adapters declare the subset
+    they genuinely support so callers never assume a uniform feature set.
+    """
+
+    SEARCH_STUDIES = "SEARCH_STUDIES"
+    FETCH_STUDY = "FETCH_STUDY"
+    SERVER_SIDE_STATUS_FILTER = "SERVER_SIDE_STATUS_FILTER"
+    INCREMENTAL_BY_UPDATE_DATE = "INCREMENTAL_BY_UPDATE_DATE"
+    SORT_BY_UPDATE_DATE = "SORT_BY_UPDATE_DATE"
+    BULK_EXPORT = "BULK_EXPORT"
+    CROSS_REGISTRY_LINKING = "CROSS_REGISTRY_LINKING"

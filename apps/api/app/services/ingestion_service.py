@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.integrations.registries.base import BaseRegistryConnector, RegistrySearchParams
 from app.integrations.registries.exceptions import RegistryAPIError
-from app.models.enums import RegistryCode, SyncRunStatus
+from app.models.enums import RegistryCode, SyncRunStatus, SyncTrigger
 from app.models.registry_sync import SyncRun
 from app.repositories.registry_sync_repository import RegistrySyncRepository
 from app.repositories.trial_repository import TrialRepository
@@ -53,6 +53,7 @@ class IngestionService:
         *,
         max_studies: int = 50,
         max_pages: int = 5,
+        trigger: SyncTrigger = SyncTrigger.MANUAL,
     ) -> SyncRun:
         """Fetch, validate, normalize, and upsert trials matching search parameters."""
         query_metadata = {
@@ -61,11 +62,16 @@ class IngestionService:
             "country": params.country,
             "location": params.location,
             "query_term": params.query_term,
+            "updated_since": params.updated_since.isoformat() if params.updated_since else None,
+            "sort": params.sort,
             "page_size": params.page_size,
             "max_studies": max_studies,
             "max_pages": max_pages,
+            "trigger": trigger.value,
         }
-        run = self.sync_repo.start_run(self.connector.registry_code, query_metadata)
+        run = self.sync_repo.start_run(
+            self.connector.registry_code, query_metadata, trigger=trigger
+        )
         run_id = run.id
         self.session.commit()
 

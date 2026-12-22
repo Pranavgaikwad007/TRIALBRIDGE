@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
     Boolean,
@@ -21,6 +21,13 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, JSONType, TimestampMixin, generate_uuid, utc_now
 from app.models.enums import HospitalAvailabilityStatus, RecruitmentStatus
+
+if TYPE_CHECKING:
+    from app.models.trial_intelligence import (
+        TrialChangeHistory,
+        TrialSiteVerification,
+        TrialSource,
+    )
 
 
 class Trial(Base, TimestampMixin):
@@ -110,6 +117,12 @@ class Trial(Base, TimestampMixin):
     last_fetched_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )
+    # Set only when a record's substantive content is actually inserted/updated,
+    # so it is a truthful "last successful ingestion" timestamp (distinct from
+    # last_fetched_at, which advances on every check, even when unchanged).
+    last_ingested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     raw_payload: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
 
@@ -122,6 +135,21 @@ class Trial(Base, TimestampMixin):
         back_populates="trial",
         cascade="all, delete-orphan",
         order_by="TrialStatusHistory.changed_at.desc()",
+    )
+    sources: Mapped[list[TrialSource]] = relationship(
+        back_populates="trial",
+        cascade="all, delete-orphan",
+        order_by="TrialSource.is_primary.desc(), TrialSource.registry_code",
+    )
+    change_history: Mapped[list[TrialChangeHistory]] = relationship(
+        back_populates="trial",
+        cascade="all, delete-orphan",
+        order_by="TrialChangeHistory.detected_at.desc()",
+    )
+    site_verifications: Mapped[list[TrialSiteVerification]] = relationship(
+        back_populates="trial",
+        cascade="all, delete-orphan",
+        order_by="TrialSiteVerification.verified_at.desc()",
     )
 
 

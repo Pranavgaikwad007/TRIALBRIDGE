@@ -15,6 +15,7 @@ import httpx
 
 from app.integrations.registries.base import (
     BaseRegistryConnector,
+    RegistryCapabilities,
     RegistrySearchPage,
     RegistrySearchParams,
 )
@@ -38,7 +39,29 @@ class ClinicalTrialsGovConnector(BaseRegistryConnector):
 
     registry_code = RegistryCode.CLINICALTRIALS_GOV.value
     display_name = "ClinicalTrials.gov"
+    base_url = "https://clinicaltrials.gov/api/v2"
     integration_status = RegistryIntegrationStatus.ACTIVE
+    capabilities = RegistryCapabilities(
+        search_studies=True,
+        fetch_study=True,
+        server_side_status_filter=True,
+        incremental_by_update_date=True,
+        sort_by_update_date=True,
+        bulk_export=True,
+        cross_registry_linking=False,
+    )
+    unsupported_operations = (
+        "Historical per-field change feeds are NOT provided: the API returns the "
+        "latest version of each study and does not expose which field changed or "
+        "its previous value. Field-level change detection is computed by TrialBridge "
+        "by comparing successive stored payloads.",
+        "Cross-registry linking is not performed by the registry itself.",
+    )
+    limitations = (
+        "Data refreshes on weekdays only (generally by 14:00 UTC). The API caps "
+        "pageSize at 1000 and message-array responses at 10,000 studies; larger "
+        "extracts must be split by date range."
+    )
 
     def __init__(
         self,
@@ -84,10 +107,17 @@ class ClinicalTrialsGovConnector(BaseRegistryConnector):
         - `query.locn`: Free-text location (city, state, facility, country)
         - `query.term`: General full-text query
         - `filter.overallStatus`: Comma-separated official status enum values
-        - `filter.advanced`: Essie expression, e.g. `AREA[LocationCountry]India`
+        - `filter.advanced`: Essie expression(s) joined with AND, e.g.
+          `AREA[LocationCountry]India AND AREA[LastUpdatePostDate]RANGE[2024-01-01,MAX]`
+        - `sort`: Up to two `<field>:asc|desc` keys, e.g. `LastUpdatePostDate:desc`
         - `pageSize`: 1..1000
         - `pageToken`: Opaque pagination token returned as `nextPageToken`
         - `countTotal`: `true` / `false`
+
+        Incremental synchronization uses the documented `LastUpdatePostDate`
+        search area with a RANGE source expression. The API only signals *that* a
+        record changed (not which field), so TrialBridge performs its own
+        field-level diffing after fetching.
         """
         if not 1 <= params.page_size <= 1000:
             raise ValueError("ClinicalTrials.gov page_size must be between 1 and 1000.")
@@ -103,12 +133,23 @@ class ClinicalTrialsGovConnector(BaseRegistryConnector):
         if params.statuses:
             query["filter.overallStatus"] = ",".join(status.value for status in params.statuses)
 
+        advanced_expressions: list[str] = []
         if params.country and params.country.strip():
             country = params.country.strip().replace('"', "")
-            country_expr = f'AREA[LocationCountry]"{country}"' if " " in country else (
-                f"AREA[LocationCountry]{country}"
+            advanced_expressions.append(
+                f'AREA[LocationCountry]"{country}"'
+                if " " in country
+                else f"AREA[LocationCountry]{country}"
             )
-            query["filter.advanced"] = country_expr
+        if params.updated_since is not None:
+            advanced_expressions.append(
+                f"AREA[LastUpdatePostDate]RANGE[{params.updated_since.isoformat()},MAX]"
+            )
+        if advanced_expressions:
+            query["filter.advanced"] = " AND ".join(advanced_expressions)
+
+        if params.sort and params.sort.strip():
+            query["sort"] = params.sort.strip()
 
         if params.page_token:
             query["pageToken"] = params.page_token
