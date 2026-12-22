@@ -1,0 +1,356 @@
+{
+  "dataset_version": "1.0.0",
+  "synthetic_notice": "All trials and patient profiles in this evaluation dataset are synthetic fixtures created solely for reproducible software QA. They are NOT clinically validated ground truth.",
+  "trials": [
+    {
+      "registry_id": "NCT-EVAL-0001",
+      "title": "Phase 3 Study of Dapagliflozin in Adults With Type 2 Diabetes Mellitus",
+      "brief_summary": "Randomized multicenter study evaluating glycemic control and HbA1c reduction in adults with inadequately controlled type 2 diabetes in Mumbai.",
+      "conditions": ["Type 2 Diabetes Mellitus"],
+      "interventions": ["Dapagliflozin", "Metformin"],
+      "study_phase": "PHASE3",
+      "recruitment_status": "RECRUITING",
+      "countries": ["India"],
+      "cities": ["Mumbai"],
+      "eligibility_text": "Inclusion Criteria:\n- Adults aged 18 to 65 years\n- HbA1c >= 7.0 %\n- Diagnosis of Type 2 Diabetes Mellitus\nExclusion Criteria:\n- History of severe renal impairment\n- Pregnancy"
+    },
+    {
+      "registry_id": "NCT-EVAL-0002",
+      "title": "Immunotherapy Combination for Triple-Negative Breast Cancer",
+      "brief_summary": "Phase 2 trial investigating pembrolizumab plus chemotherapy in patients with metastatic triple-negative breast cancer.",
+      "conditions": ["Triple-Negative Breast Cancer", "Breast Neoplasms"],
+      "interventions": ["Pembrolizumab", "Paclitaxel"],
+      "study_phase": "PHASE2",
+      "recruitment_status": "RECRUITING",
+      "countries": ["United States"],
+      "cities": ["Boston"],
+      "eligibility_text": "Inclusion Criteria:\n- Age >= 18 years\n- Female sex\n- Confirmed triple-negative breast cancer\nExclusion Criteria:\n- Prior immunotherapy within the past 6 months"
+    },
+    {
+      "registry_id": "NCT-EVAL-0003",
+      "title": "Lifestyle and Metformin Intervention for Prediabetes and Hypertension",
+      "brief_summary": "Evaluates blood pressure and glucose trajectories in adults with both prediabetes and elevated blood pressure in Pune.",
+      "conditions": ["Prediabetes", "Hypertension"],
+      "interventions": ["Metformin", "Lifestyle Counseling"],
+      "study_phase": "PHASE3",
+      "recruitment_status": "ACTIVE_NOT_RECRUITING",
+      "countries": ["India"],
+      "cities": ["Pune"],
+      "eligibility_text": "Inclusion Criteria:\n- Between 30 and 70 years of age\n- Diagnosis of hypertension\nExclusion Criteria:\n- Known heart failure"
+    },
+    {
+      "registry_id": "NCT-EVAL-0004",
+      "title": "Targeted EGFR Inhibitor for Non-Small Cell Lung Cancer",
+      "brief_summary": "Phase 3 evaluation of osimertinib in EGFR-mutant non-small cell lung cancer patients after prior therapy.",
+      "conditions": ["Non-Small Cell Lung Cancer"],
+      "interventions": ["Osimertinib"],
+      "study_phase": "PHASE3",
+      "recruitment_status": "RECRUITING",
+      "countries": ["India"],
+      "cities": ["Bengaluru"],
+      "eligibility_text": "Inclusion Criteria:\n- Adults aged >= 18 years\n- Stage IV non-small cell lung cancer\nExclusion Criteria:\n- Active brain metastases unless treated and stable"
+    },
+    {
+      "registry_id": "NCT-EVAL-0005",
+      "title": "Pediatric Asthma Controller Optimization Trial",
+      "brief_summary": "Compares inhaled corticosteroid stepping strategies for persistent asthma in children and adolescents.",
+      "conditions": ["Asthma"],
+      "interventions": ["Budesonide"],
+      "study_phase": "PHASE4",
+      "recruitment_status": "RECRUITING",
+      "countries": ["United Kingdom"],
+      "cities": ["London"],
+      "eligibility_text": "Inclusion Criteria:\n- Between 6 and 17 years of age\n- Persistent asthma\nExclusion Criteria:\n- Chronic oral corticosteroid dependence"
+    },
+    {
+      "registry_id": "NCT-EVAL-0006",
+      "title": "Cardiorenal Outcomes of SGLT2 Inhibition in Chronic Kidney Disease",
+      "brief_summary": "Long-term study of renal progression in patients with chronic kidney disease and type 2 diabetes.",
+      "conditions": ["Chronic Kidney Disease", "Type 2 Diabetes Mellitus"],
+      "interventions": ["Empagliflozin"],
+      "study_phase": "PHASE3",
+      "recruitment_status": "RECRUITING",
+      "countries": ["India"],
+      "cities": ["Mumbai"],
+      "eligibility_text": "Inclusion Criteria:\n- Age >= 18 years\n- eGFR >= 30 mL/min\nExclusion Criteria:\n- Type 1 diabetes mellitus"
+    }
+  ],
+  "search_queries": [
+    {
+      "id": "Q1",
+      "category": "exact_terminology",
+      "query": "Type 2 Diabetes Mellitus",
+      "relevance_grades": {"NCT-EVAL-0001": 3, "NCT-EVAL-0006": 2, "NCT-EVAL-0003": 1}
+    },
+    {
+      "id": "Q2",
+      "category": "abbreviation",
+      "query": "t2dm",
+      "relevance_grades": {"NCT-EVAL-0001": 3, "NCT-EVAL-0006": 2}
+    },
+    {
+      "id": "Q3",
+      "category": "natural_language",
+      "query": "studies for adults with high blood sugar and kidney problems",
+      "relevance_grades": {"NCT-EVAL-0006": 3, "NCT-EVAL-0001": 2}
+    },
+    {
+      "id": "Q4",
+      "category": "synonym",
+      "query": "nsclc egfr targeted drug",
+      "relevance_grades": {"NCT-EVAL-0004": 3}
+    },
+    {
+      "id": "Q5",
+      "category": "multi_condition",
+      "query": "prediabetes and hypertension",
+      "relevance_grades": {"NCT-EVAL-0003": 3, "NCT-EVAL-0001": 1}
+    },
+    {
+      "id": "Q6",
+      "category": "location_specific",
+      "query": "breast cancer immunotherapy Boston",
+      "relevance_grades": {"NCT-EVAL-0002": 3}
+    },
+    {
+      "id": "Q7",
+      "category": "phase_specific",
+      "query": "phase 4 asthma children",
+      "relevance_grades": {"NCT-EVAL-0005": 3}
+    },
+    {
+      "id": "Q8",
+      "category": "exact_terminology",
+      "query": "pembrolizumab triple-negative breast cancer",
+      "relevance_grades": {"NCT-EVAL-0002": 3}
+    }
+  ],
+  "extraction_cases": [
+    {
+      "id": "EXT-1",
+      "text": "Adults aged 18 to 65 years",
+      "classification": "INCLUSION",
+      "expected_category": "AGE",
+      "expected_operator": "BETWEEN",
+      "expected_min": 18,
+      "expected_max": 65,
+      "difficulty": "standard"
+    },
+    {
+      "id": "EXT-2",
+      "text": "HbA1c >= 7.0 %",
+      "classification": "INCLUSION",
+      "expected_category": "LABORATORY",
+      "expected_operator": "GREATER_THAN_OR_EQUAL",
+      "expected_min": 7.0,
+      "expected_unit": "%",
+      "difficulty": "numeric_threshold"
+    },
+    {
+      "id": "EXT-3",
+      "text": "Age >= 18 years",
+      "classification": "INCLUSION",
+      "expected_category": "AGE",
+      "expected_operator": "GREATER_THAN_OR_EQUAL",
+      "expected_min": 18,
+      "difficulty": "standard"
+    },
+    {
+      "id": "EXT-4",
+      "text": "Prior immunotherapy within the past 6 months",
+      "classification": "EXCLUSION",
+      "expected_category": "TEMPORAL",
+      "difficulty": "temporal_negation"
+    },
+    {
+      "id": "EXT-5",
+      "text": "Active brain metastases unless treated and stable for at least 4 weeks with no escalating steroid requirement",
+      "classification": "EXCLUSION",
+      "expected_category": "UNPARSED",
+      "difficulty": "exception_nested_clause"
+    },
+    {
+      "id": "EXT-6",
+      "text": "Patient must demonstrate adequate organ reserve in the opinion of the investigator",
+      "classification": "INCLUSION",
+      "expected_category": "UNPARSED",
+      "difficulty": "ambiguous"
+    }
+  ],
+  "matching_cases": [
+    {
+      "id": "MAT-1",
+      "scenario": "age_in_range",
+      "patient": {"age_years": 42, "sex": "FEMALE", "facts": []},
+      "criterion": {
+        "criterion_id": "INC-AGE",
+        "classification": "INCLUSION",
+        "category": "AGE",
+        "operator": "BETWEEN",
+        "value_min": 18,
+        "value_max": 65,
+        "original_text": "Adults aged 18 to 65 years"
+      },
+      "expected_outcome": "MATCH"
+    },
+    {
+      "id": "MAT-2",
+      "scenario": "age_out_of_range",
+      "patient": {"age_years": 72, "sex": "MALE", "facts": []},
+      "criterion": {
+        "criterion_id": "INC-AGE",
+        "classification": "INCLUSION",
+        "category": "AGE",
+        "operator": "BETWEEN",
+        "value_min": 18,
+        "value_max": 65,
+        "original_text": "Adults aged 18 to 65 years"
+      },
+      "expected_outcome": "DOES_NOT_MATCH"
+    },
+    {
+      "id": "MAT-3",
+      "scenario": "missing_age",
+      "patient": {"age_years": null, "sex": null, "facts": []},
+      "criterion": {
+        "criterion_id": "INC-AGE",
+        "classification": "INCLUSION",
+        "category": "AGE",
+        "operator": "GREATER_THAN_OR_EQUAL",
+        "value_min": 18,
+        "original_text": "Age >= 18 years"
+      },
+      "expected_outcome": "UNKNOWN"
+    },
+    {
+      "id": "MAT-4",
+      "scenario": "lab_threshold_met",
+      "patient": {
+        "age_years": 50,
+        "facts": [
+          {
+            "fact_type": "LABORATORY",
+            "code": "hba1c",
+            "display": "HbA1c",
+            "value_numeric": 8.1,
+            "unit": "%",
+            "status": "ACTIVE",
+            "confidence": "CERTAIN",
+            "days_ago": 15
+          }
+        ]
+      },
+      "criterion": {
+        "criterion_id": "INC-HBA1C",
+        "classification": "INCLUSION",
+        "category": "LABORATORY",
+        "operator": "GREATER_THAN_OR_EQUAL",
+        "value_min": 7.0,
+        "unit": "%",
+        "entities": ["hba1c"],
+        "original_text": "HbA1c >= 7.0 %"
+      },
+      "expected_outcome": "MATCH"
+    },
+    {
+      "id": "MAT-5",
+      "scenario": "incompatible_unit_must_be_unknown",
+      "patient": {
+        "age_years": 50,
+        "facts": [
+          {
+            "fact_type": "LABORATORY",
+            "code": "hba1c",
+            "display": "HbA1c",
+            "value_numeric": 65,
+            "unit": "apples",
+            "status": "ACTIVE",
+            "confidence": "CERTAIN",
+            "days_ago": 10
+          }
+        ]
+      },
+      "criterion": {
+        "criterion_id": "INC-HBA1C",
+        "classification": "INCLUSION",
+        "category": "LABORATORY",
+        "operator": "GREATER_THAN_OR_EQUAL",
+        "value_min": 7.0,
+        "unit": "%",
+        "entities": ["hba1c"],
+        "original_text": "HbA1c >= 7.0 %"
+      },
+      "expected_outcome": "UNKNOWN"
+    },
+    {
+      "id": "MAT-6",
+      "scenario": "outdated_lab_must_be_unknown",
+      "patient": {
+        "age_years": 50,
+        "facts": [
+          {
+            "fact_type": "LABORATORY",
+            "code": "hba1c",
+            "display": "HbA1c",
+            "value_numeric": 8.4,
+            "unit": "%",
+            "status": "ACTIVE",
+            "confidence": "CERTAIN",
+            "days_ago": 500
+          }
+        ]
+      },
+      "criterion": {
+        "criterion_id": "INC-HBA1C",
+        "classification": "INCLUSION",
+        "category": "LABORATORY",
+        "operator": "GREATER_THAN_OR_EQUAL",
+        "value_min": 7.0,
+        "unit": "%",
+        "entities": ["hba1c"],
+        "original_text": "HbA1c >= 7.0 %"
+      },
+      "expected_outcome": "UNKNOWN"
+    },
+    {
+      "id": "MAT-7",
+      "scenario": "missing_exclusion_condition_must_be_unknown",
+      "patient": {"age_years": 40, "facts": []},
+      "criterion": {
+        "criterion_id": "EXC-PREG",
+        "classification": "EXCLUSION",
+        "category": "CONDITION",
+        "operator": "ABSENT",
+        "entities": ["pregnancy"],
+        "original_text": "Pregnancy"
+      },
+      "expected_outcome": "UNKNOWN"
+    },
+    {
+      "id": "MAT-8",
+      "scenario": "active_condition_exclusion_does_not_match",
+      "patient": {
+        "age_years": 32,
+        "facts": [
+          {
+            "fact_type": "CONDITION",
+            "code": "pregnancy",
+            "display": "Pregnancy",
+            "status": "ACTIVE",
+            "confidence": "CERTAIN",
+            "days_ago": 30
+          }
+        ]
+      },
+      "criterion": {
+        "criterion_id": "EXC-PREG",
+        "classification": "EXCLUSION",
+        "category": "CONDITION",
+        "operator": "ABSENT",
+        "entities": ["pregnancy"],
+        "original_text": "Pregnancy"
+      },
+      "expected_outcome": "DOES_NOT_MATCH"
+    }
+  ]
+}

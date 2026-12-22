@@ -1,0 +1,217 @@
+{
+  "generated_at": "2026-12-22T19:16:14.204270+00:00",
+  "dataset_version": "1.0.0",
+  "dataset_size": {
+    "trials": 6,
+    "search_queries": 8,
+    "extraction_cases": 6,
+    "matching_cases": 8
+  },
+  "models": {
+    "embedding_provider": "deterministic",
+    "embedding_model": "trialbridge-deterministic-feature-hash",
+    "embedding_dimension": 256,
+    "bm25": {
+      "k1": 1.5,
+      "b": 0.75
+    },
+    "rrf_k": 60,
+    "extraction_version": "1.0.0"
+  },
+  "small_dataset_notice": "Measured on a small synthetic QA dataset (6 trials, 8 queries, 6 extraction cases, 8 matching cases). These numbers verify software behavior and are NOT evidence of clinical validity or production retrieval accuracy.",
+  "retrieval": {
+    "k": 3,
+    "bm25": {
+      "precision_at_3": 0.4583,
+      "recall_at_3": 0.8958,
+      "mrr": 0.9375,
+      "ndcg_at_3": 0.9412,
+      "query_count": 8.0
+    },
+    "semantic_baseline": {
+      "precision_at_3": 0.4583,
+      "recall_at_3": 0.8958,
+      "mrr": 0.875,
+      "ndcg_at_3": 0.8812,
+      "query_count": 8.0
+    },
+    "hybrid_rrf": {
+      "precision_at_3": 0.4583,
+      "recall_at_3": 0.8958,
+      "mrr": 0.9375,
+      "ndcg_at_3": 0.9357,
+      "query_count": 8.0
+    },
+    "hybrid_worse_than_single_channel": [
+      {
+        "query_id": "Q2",
+        "query": "t2dm",
+        "category": "abbreviation",
+        "bm25_ndcg": 1.0,
+        "semantic_ndcg": 0.4966,
+        "hybrid_ndcg": 0.9558
+      },
+      {
+        "query_id": "Q5",
+        "query": "prediabetes and hypertension",
+        "category": "multi_condition",
+        "bm25_ndcg": 0.9173,
+        "semantic_ndcg": 1.0,
+        "hybrid_ndcg": 0.9173
+      }
+    ]
+  },
+  "latency_ms": {
+    "bm25_mean": 0.0474,
+    "semantic_mean": 0.6096,
+    "hybrid_rrf_fuse_mean": 0.0046
+  },
+  "extraction": {
+    "total": 6,
+    "correct": 3,
+    "category_accuracy": 0.5,
+    "cases": [
+      {
+        "id": "EXT-1",
+        "difficulty": "standard",
+        "expected_category": "AGE",
+        "predicted_category": "UNPARSED",
+        "correct": false,
+        "requires_review": true
+      },
+      {
+        "id": "EXT-2",
+        "difficulty": "numeric_threshold",
+        "expected_category": "LABORATORY",
+        "predicted_category": "LABORATORY",
+        "correct": true,
+        "requires_review": false
+      },
+      {
+        "id": "EXT-3",
+        "difficulty": "standard",
+        "expected_category": "AGE",
+        "predicted_category": "AGE",
+        "correct": true,
+        "requires_review": false
+      },
+      {
+        "id": "EXT-4",
+        "difficulty": "temporal_negation",
+        "expected_category": "TEMPORAL",
+        "predicted_category": "UNPARSED",
+        "correct": false,
+        "requires_review": true
+      },
+      {
+        "id": "EXT-5",
+        "difficulty": "exception_nested_clause",
+        "expected_category": "UNPARSED",
+        "predicted_category": "LABORATORY",
+        "correct": false,
+        "requires_review": false
+      },
+      {
+        "id": "EXT-6",
+        "difficulty": "ambiguous",
+        "expected_category": "UNPARSED",
+        "predicted_category": "UNPARSED",
+        "correct": true,
+        "requires_review": true
+      }
+    ]
+  },
+  "matching": {
+    "total": 8,
+    "accuracy": 0.75,
+    "unknown_rate": 0.75,
+    "false_positive_match_count": 0,
+    "false_positive_match_rate": 0.0,
+    "per_class": {
+      "MATCH": {
+        "support": 2,
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.6667
+      },
+      "DOES_NOT_MATCH": {
+        "support": 2,
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.6667
+      },
+      "UNKNOWN": {
+        "support": 4,
+        "precision": 0.6667,
+        "recall": 1.0,
+        "f1": 0.8
+      }
+    },
+    "cases": [
+      {
+        "id": "MAT-1",
+        "scenario": "age_in_range",
+        "expected": "MATCH",
+        "predicted": "MATCH",
+        "correct": true,
+        "original_text_preserved": true
+      },
+      {
+        "id": "MAT-2",
+        "scenario": "age_out_of_range",
+        "expected": "DOES_NOT_MATCH",
+        "predicted": "DOES_NOT_MATCH",
+        "correct": true,
+        "original_text_preserved": true
+      },
+      {
+        "id": "MAT-3",
+        "scenario": "missing_age",
+        "expected": "UNKNOWN",
+        "predicted": "UNKNOWN",
+        "correct": true,
+        "original_text_preserved": true
+      },
+      {
+        "id": "MAT-4",
+        "scenario": "lab_threshold_met",
+        "expected": "MATCH",
+        "predicted": "UNKNOWN",
+        "correct": false,
+        "original_text_preserved": true
+      },
+      {
+        "id": "MAT-5",
+        "scenario": "incompatible_unit_must_be_unknown",
+        "expected": "UNKNOWN",
+        "predicted": "UNKNOWN",
+        "correct": true,
+        "original_text_preserved": true
+      },
+      {
+        "id": "MAT-6",
+        "scenario": "outdated_lab_must_be_unknown",
+        "expected": "UNKNOWN",
+        "predicted": "UNKNOWN",
+        "correct": true,
+        "original_text_preserved": true
+      },
+      {
+        "id": "MAT-7",
+        "scenario": "missing_exclusion_condition_must_be_unknown",
+        "expected": "UNKNOWN",
+        "predicted": "UNKNOWN",
+        "correct": true,
+        "original_text_preserved": true
+      },
+      {
+        "id": "MAT-8",
+        "scenario": "active_condition_exclusion_does_not_match",
+        "expected": "DOES_NOT_MATCH",
+        "predicted": "UNKNOWN",
+        "correct": false,
+        "original_text_preserved": true
+      }
+    ]
+  }
+}

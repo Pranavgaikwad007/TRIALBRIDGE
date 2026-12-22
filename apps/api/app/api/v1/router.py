@@ -7,6 +7,7 @@ from app.api.v1.admin_hybrid import router as admin_hybrid_router
 from app.api.v1.admin_semantic import router as admin_semantic_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.consent import router as consent_router
+from app.api.v1.evaluation import router as evaluation_router
 from app.api.v1.matches import router as matches_router
 from app.api.v1.patients import router as patients_router
 from app.api.v1.registries import router as registries_router
@@ -17,6 +18,7 @@ from app.api.v1.trials import router as trials_router
 api_v1_router = APIRouter(prefix="/api/v1")
 api_v1_router.include_router(auth_router)
 api_v1_router.include_router(consent_router)
+api_v1_router.include_router(evaluation_router)
 api_v1_router.include_router(trials_router)
 api_v1_router.include_router(registries_router)
 api_v1_router.include_router(search_router)
