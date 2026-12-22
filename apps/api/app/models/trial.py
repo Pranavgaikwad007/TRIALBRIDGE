@@ -23,6 +23,7 @@ from app.models.base import Base, JSONType, TimestampMixin, generate_uuid, utc_n
 from app.models.enums import HospitalAvailabilityStatus, RecruitmentStatus
 
 if TYPE_CHECKING:
+    from app.models.semantic_index import TrialIndexRecord
     from app.models.trial_intelligence import (
         TrialChangeHistory,
         TrialSiteVerification,
@@ -150,6 +151,10 @@ class Trial(Base, TimestampMixin):
         back_populates="trial",
         cascade="all, delete-orphan",
         order_by="TrialSiteVerification.verified_at.desc()",
+    )
+    index_records: Mapped[list[TrialIndexRecord]] = relationship(
+        back_populates="trial",
+        cascade="all, delete-orphan",
     )
 
 

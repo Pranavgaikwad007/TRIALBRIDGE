@@ -13,3 +13,14 @@ APScheduler>=3.10.0,<4.0.0
 # Testing & code quality
 pytest>=8.3.0,<10.0.0
 ruff>=0.8.0,<1.0.0
+
+# ---------------------------------------------------------------------------
+# Optional: real semantic search (Phase 03).
+# Not required for the API to run or for the test suite — the embedding engine
+# and vector store degrade gracefully to an offline deterministic embedder and
+# an in-process vector store when these are absent. Install them to enable real
+# semantic retrieval:
+#   pip install "chromadb>=0.5,<2.0" "sentence-transformers>=3.0,<6.0"
+# ---------------------------------------------------------------------------
+# chromadb>=0.5.0,<2.0.0
+# sentence-transformers>=3.0.0,<6.0.0

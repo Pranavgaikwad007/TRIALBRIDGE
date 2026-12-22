@@ -69,7 +69,47 @@ class Settings(BaseSettings):
     sync_retry_backoff_seconds: float = Field(default=30.0, ge=0)
     sync_alert_webhook_url: str | None = None
 
-    @field_validator("sync_alert_webhook_url", mode="before")
+    # ------------------------------------------------------------------
+    # Semantic search: embedding engine
+    # ------------------------------------------------------------------
+    # "auto" tries Sentence Transformers and falls back to the dependency-free
+    # deterministic model when it (or the model weights) is unavailable.
+    embedding_provider: Literal["auto", "sentence_transformers", "deterministic"] = "auto"
+    # Lightweight baseline by default. This model is NOT medically validated and
+    # is chosen only as a replaceable local-development starting point.
+    embedding_model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
+    embedding_model_version: str | None = None
+    embedding_device: str = "cpu"
+    embedding_batch_size: int = Field(default=32, ge=1, le=512)
+    embedding_normalize: bool = True
+    embedding_cache_dir: str | None = None
+    embedding_trust_remote_code: bool = False
+    # Dimension used only by the dependency-free deterministic fallback model.
+    deterministic_embedding_dimension: int = Field(default=256, ge=8, le=4096)
+
+    # ------------------------------------------------------------------
+    # Semantic search: ChromaDB vector store
+    # ------------------------------------------------------------------
+    semantic_search_enabled: bool = True
+    # "auto" uses ChromaDB and falls back to an in-process store when unavailable.
+    vector_store_provider: Literal["auto", "chroma", "memory"] = "auto"
+    chroma_persist_directory: str = "./.chroma"
+    chroma_collection_name: str = "trialbridge_trials"
+    semantic_search_default_limit: int = Field(default=10, ge=1, le=100)
+    semantic_search_max_limit: int = Field(default=50, ge=1, le=200)
+    # Retrieve more candidates than requested before metadata filtering so that
+    # post-filtering still returns a useful number of results.
+    semantic_search_candidate_multiplier: int = Field(default=4, ge=1, le=20)
+    # Index trials opportunistically as they are ingested during registry sync.
+    semantic_index_on_sync: bool = False
+    semantic_reindex_batch_size: int = Field(default=100, ge=1, le=1000)
+
+    @field_validator(
+        "sync_alert_webhook_url",
+        "embedding_model_version",
+        "embedding_cache_dir",
+        mode="before",
+    )
     @classmethod
     def empty_url_to_none(cls, value: object) -> str | None:
         if value is None:

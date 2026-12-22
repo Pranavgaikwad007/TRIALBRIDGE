@@ -120,3 +120,37 @@ class RegistryCapability(StrEnum):
     SORT_BY_UPDATE_DATE = "SORT_BY_UPDATE_DATE"
     BULK_EXPORT = "BULK_EXPORT"
     CROSS_REGISTRY_LINKING = "CROSS_REGISTRY_LINKING"
+
+
+class DocumentVariant(StrEnum):
+    """Independent searchable representations of a single trial.
+
+    A trial is indexed as several focused documents rather than one unstructured
+    blob, so semantically different queries (topic vs. eligibility) match the
+    most relevant facet.
+    """
+
+    OVERVIEW = "OVERVIEW"
+    CONDITIONS_INTERVENTIONS = "CONDITIONS_INTERVENTIONS"
+    ELIGIBILITY = "ELIGIBILITY"
+
+
+class IndexRecordStatus(StrEnum):
+    """Lifecycle status of one indexed trial document.
+
+    These describe the semantic-index health of a vector, NOT the recruitment or
+    clinical status of the underlying trial.
+    """
+
+    INDEXED = "INDEXED"
+    FAILED = "FAILED"
+    STALE = "STALE"
+
+
+class IndexRunStatus(StrEnum):
+    """Lifecycle status of a semantic indexing run."""
+
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    COMPLETED_WITH_ERRORS = "COMPLETED_WITH_ERRORS"
+    FAILED = "FAILED"

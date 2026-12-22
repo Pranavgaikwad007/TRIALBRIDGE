@@ -22,6 +22,8 @@ from app.integrations.registries.base import BaseRegistryConnector, RegistrySear
 from app.integrations.registries.registry import adapter_metadata, build_connector
 from app.models.enums import SyncRunStatus, SyncTrigger
 from app.models.registry_sync import RegistrySource, SyncRun
+from app.models.semantic_index import SemanticIndexRun
+from app.models.trial import Trial
 from app.repositories.registry_sync_repository import RegistrySyncRepository
 from app.repositories.trial_repository import TrialRepository
 from app.schemas.sync import (
@@ -33,6 +35,7 @@ from app.schemas.sync import (
     SyncStatusResponse,
 )
 from app.services.ingestion_service import IngestionService
+from app.services.semantic_index_service import SemanticIndexService
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +95,34 @@ def _record_unsupported_run(
     return run
 
 
+def index_trials_after_sync(
+    session: Session,
+    trials: list[Trial],
+    *,
+    settings: Settings | None = None,
+    trigger: SyncTrigger = SyncTrigger.SCHEDULED,
+) -> SemanticIndexRun | None:
+    """Semantically index a set of just-changed trials, tolerating failure.
+
+    This is the modular bridge between registry synchronization and vector
+    indexing: it never raises, so an embedding or vector-store problem cannot
+    corrupt or abort registry ingestion. A failure is logged and recoverable by
+    re-running indexing through the admin endpoint or CLI.
+    """
+    if not trials:
+        return None
+    settings = settings or get_settings()
+    try:
+        service = SemanticIndexService.from_settings(session, settings)
+        return service.run_index(trials=trials, trigger=trigger, prune=False)
+    except Exception:
+        logger.exception(
+            "Semantic indexing after sync failed; registry data is unaffected. "
+            "Re-run indexing via the admin endpoint or the reindex CLI."
+        )
+        return None
+
+
 def run_registry_sync(
     session: Session,
     registry_code: str,
@@ -136,15 +167,23 @@ def run_registry_sync(
         page_limit = max_pages if max_pages is not None else settings.sync_default_max_pages
 
         last_run: SyncRun | None = None
+        changed_trials: list[Trial] = []
+
+        def _collect(trial: Trial) -> None:
+            changed_trials.append(trial)
+
+        hook = _collect if settings.semantic_index_on_sync else None
         for attempt in range(attempts + 1):
+            changed_trials.clear()
             last_run = IngestionService(session, connector).sync(
                 search_params,
                 max_studies=study_limit,
                 max_pages=page_limit,
                 trigger=trigger,
+                on_trial_changed=hook,
             )
             if last_run.status != SyncRunStatus.FAILED.value:
-                return last_run
+                break
             if attempt < attempts:
                 delay = settings.sync_retry_backoff_seconds * (2**attempt)
                 logger.warning(
@@ -157,6 +196,8 @@ def run_registry_sync(
                 )
                 sleep_fn(delay)
         assert last_run is not None
+        if settings.semantic_index_on_sync and changed_trials:
+            index_trials_after_sync(session, list(changed_trials), settings=settings)
         return last_run
     finally:
         if owns_connector:
@@ -277,6 +318,7 @@ __all__ = [
     "get_sync_errors",
     "get_sync_history",
     "get_sync_status",
+    "index_trials_after_sync",
     "notify_if_failed",
     "run_registry_sync",
     "send_failure_alert",

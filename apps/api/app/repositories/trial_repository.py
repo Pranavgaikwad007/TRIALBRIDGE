@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Literal
 
 from sqlalchemy import String, cast, exists, func, or_, select
@@ -415,6 +416,17 @@ class TrialRepository:
         )
         items = list(self.session.execute(items_stmt).scalars().all())
         return items, total
+
+    def get_many_by_ids(self, ids: Sequence[str]) -> list[Trial]:
+        """Fetch trials by internal id with their locations eagerly loaded.
+
+        Used by semantic retrieval to resolve vector hits back to the
+        authoritative PostgreSQL records. Missing ids are simply omitted.
+        """
+        if not ids:
+            return []
+        stmt = select(Trial).where(Trial.id.in_(list(ids))).options(selectinload(Trial.locations))
+        return list(self.session.execute(stmt).scalars().all())
 
     def count_by_registry(self) -> dict[str, int]:
         rows = self.session.execute(

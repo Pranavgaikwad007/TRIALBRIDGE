@@ -8,10 +8,24 @@ from pathlib import Path
 import pytest
 from app.core.config import Settings, get_settings
 from app.core.database import create_db_engine, get_db
+from app.integrations.vector_store import clear_vector_store_cache
 from app.main import app
 from app.models import Base
+from app.services.embedding_service import clear_embedding_model_cache
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
+
+
+@pytest.fixture(autouse=True)
+def _clear_semantic_caches() -> Generator[None, None, None]:
+    """Isolate the process-level embedding model and vector store caches per test."""
+    clear_embedding_model_cache()
+    clear_vector_store_cache()
+    try:
+        yield
+    finally:
+        clear_embedding_model_cache()
+        clear_vector_store_cache()
 
 
 @pytest.fixture()

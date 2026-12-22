@@ -26,7 +26,7 @@ TrialBridge addresses this starting with a reliable, auditable, multi-registry i
 | --- | --- |
 | **Backend** | Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy 2.0, Alembic, HTTPX |
 | **Database** | PostgreSQL 16 (with JSONB); SQLite compatibility for local tests |
-| **Future Retrieval & AI** | ChromaDB, Sentence Transformers, BM25, Reciprocal Rank Fusion, LLM eligibility assessment |
+| **Retrieval & AI (Phase 03)** | Sentence Transformers (configurable baseline) + ChromaDB vector retrieval with content-hash idempotent indexing; hybrid BM25/RRF fusion and LLM eligibility assessment are planned |
 | **Frontend (Prepared)** | Next.js, TypeScript, Tailwind CSS (`apps/web/ARCHITECTURE.md`) |
 | **Infrastructure** | Docker, Docker Compose, Git & GitHub, environment-based configuration |
 
@@ -47,11 +47,16 @@ flowchart LR
         Changes["Change Detection"]
         Fresh["Freshness Service"]
         Sync["Sync Service + Scheduler"]
+        DocPrep["Trial Document Builder<br/>(overview / conditions / eligibility)"]
+        Embed["Embedding Engine<br/>(Sentence Transformers / deterministic)"]
+        SemIndex["Semantic Index Service<br/>(content-hash idempotent)"]
+        SemSearch["Semantic Search Service"]
         Repo["SQLAlchemy Repositories"]
         REST["REST API (/health, /api/v1/*)"]
     end
 
     DB[("PostgreSQL 16")]
+    Vectors[("ChromaDB<br/>(derived, rebuildable index)")]
     Web["apps/web (Planned Next.js UI)"]
 
     CTG --> Conn
@@ -61,6 +66,13 @@ flowchart LR
     Sync --> Ing
     Repo --> Fresh
     REST --> Repo
+    Repo --> DocPrep --> Embed --> SemIndex
+    SemIndex --> Vectors
+    SemIndex --> Repo
+    REST --> SemSearch
+    SemSearch --> Vectors
+    SemSearch --> Repo
+    Sync -. "on_trial_changed (optional)" .-> SemIndex
     Web -. "Planned" .-> REST
 ```
 
@@ -70,17 +82,19 @@ flowchart LR
 TRIALBRIDGE/
 ├── apps/
 │   ├── api/
-│   │   ├── alembic/              # Migrations (0001_initial_schema, 0002_sync_intelligence)
+│   │   ├── alembic/              # Migrations (0001_initial_schema, 0002_sync_intelligence, 0003_semantic_index)
 │   │   ├── app/
-│   │   │   ├── api/v1/           # FastAPI routes (health, trials, registries, admin)
+│   │   │   ├── api/v1/           # FastAPI routes (health, trials, registries, search, admin, admin/semantic)
 │   │   │   ├── core/             # Settings, DB engine/session, logging, admin security
 │   │   │   ├── integrations/
-│   │   │   │   └── registries/   # Adapter contract, factory, ClinicalTrials.gov, CTRI, WHO ICTRP
+│   │   │   │   ├── registries/   # Adapter contract, factory, ClinicalTrials.gov, CTRI, WHO ICTRP
+│   │   │   │   └── vector_store/ # Vector store contract, ChromaDB & in-memory backends
 │   │   │   ├── models/           # SQLAlchemy ORM models & domain enums
 │   │   │   ├── repositories/     # Persistence & query repositories
 │   │   │   ├── schemas/          # Pydantic request/response & normalized schemas
-│   │   │   ├── services/         # Normalizer, eligibility parser, change detection,
-│   │   │   │                     #   freshness, ingestion, sync & scheduler
+│   │   │   ├── services/         # Normalizer, eligibility parser, change detection, freshness,
+│   │   │   │                     #   ingestion, sync & scheduler, embedding, trial documents,
+│   │   │   │                     #   semantic index & semantic search
 │   │   │   └── main.py           # FastAPI application entrypoint (starts scheduler)
 │   │   ├── tests/                # Pytest suite with mocked HTTP transport & fixtures
 │   │   ├── alembic.ini
@@ -89,14 +103,15 @@ TRIALBRIDGE/
 │   │   └── requirements.txt
 │   └── web/                      # Reserved for Next.js frontend (architecture documented)
 ├── docs/
-│   ├── architecture.md           # System, sync & ER diagrams
+│   ├── architecture.md           # System, sync, semantic-search & ER diagrams
 │   ├── registry-capabilities.md  # Registry capability matrix & gaps
 │   └── ctri-integration.md       # CTRI compliance & access investigation notes
 ├── infrastructure/
 │   └── docker-compose.yml        # PostgreSQL 16 + FastAPI stack
 ├── scripts/
 │   ├── init_db.py                # Local schema initializer & registry seeder
-│   └── sync_clinicaltrials.py    # CLI sync runner
+│   ├── sync_clinicaltrials.py    # CLI sync runner
+│   └── reindex_semantic.py       # CLI semantic (re-)indexing runner
 ├── .env.example
 ├── .gitignore
 ├── LICENSE
@@ -162,6 +177,24 @@ See [`.env.example`](.env.example) for the complete list:
 | `SYNC_RETRY_ATTEMPTS` | `3` | Run-level retries on transient upstream failure |
 | `SYNC_RETRY_BACKOFF_SECONDS` | `30.0` | Base delay for run-level exponential backoff |
 | `SYNC_ALERT_WEBHOOK_URL` | *(none)* | Optional webhook receiving a JSON POST when a sync run fails |
+| `SEMANTIC_SEARCH_ENABLED` | `true` | Master switch for `/api/v1/search/semantic` |
+| `EMBEDDING_PROVIDER` | `auto` | `auto` · `sentence_transformers` · `deterministic` (see [Semantic Search](#semantic-search-phase-03)) |
+| `EMBEDDING_MODEL_NAME` | `sentence-transformers/all-MiniLM-L6-v2` | Configurable baseline embedding model (replaceable; **not medically validated**) |
+| `EMBEDDING_MODEL_VERSION` | *(none)* | Optional pinned model revision recorded in the index |
+| `EMBEDDING_DEVICE` | `cpu` | Torch device for the Sentence Transformers model |
+| `EMBEDDING_BATCH_SIZE` | `32` | Embedding batch size |
+| `EMBEDDING_NORMALIZE` | `true` | L2-normalise embeddings before storing |
+| `EMBEDDING_CACHE_DIR` | *(none)* | Optional local cache directory for model weights |
+| `EMBEDDING_TRUST_REMOTE_CODE` | `false` | Allow remote code for custom models (security-sensitive) |
+| `DETERMINISTIC_EMBEDDING_DIMENSION` | `256` | Dimension of the offline deterministic fallback embedder |
+| `VECTOR_STORE_PROVIDER` | `auto` | `auto` · `chroma` · `memory` |
+| `CHROMA_PERSIST_DIRECTORY` | `./.chroma` | Persistent ChromaDB directory |
+| `CHROMA_COLLECTION_NAME` | `trialbridge_trials` | ChromaDB collection name (cosine space) |
+| `SEMANTIC_SEARCH_DEFAULT_LIMIT` | `10` | Default number of semantic results |
+| `SEMANTIC_SEARCH_MAX_LIMIT` | `50` | Hard server-side cap on semantic results |
+| `SEMANTIC_SEARCH_CANDIDATE_MULTIPLIER` | `4` | Candidate over-fetch factor before post-filtering |
+| `SEMANTIC_INDEX_ON_SYNC` | `false` | Auto-(re)index trials changed by a registry sync |
+| `SEMANTIC_REINDEX_BATCH_SIZE` | `100` | Batch size for full re-indexing |
 | `CORS_ORIGINS` | `["http://localhost:3000",...]` | Allowed CORS origins (JSON array or comma-separated) |
 
 ---
@@ -304,6 +337,168 @@ capabilities — the matrix and unsupported operations are documented in
 
 ---
 
+## Semantic Search (Phase 03)
+
+Phase 03 adds **natural-language clinical trial retrieval**. A query is embedded
+and matched against a vector index of the trials; the most similar trials are
+resolved back to the authoritative PostgreSQL records.
+
+> **Discovery signal only.** Similarity scores measure semantic closeness between
+> the query text and indexed trial documents. They are **not** a clinical
+> eligibility assessment and **not** a probability of enrolment success. Vector
+> similarity is never used to infer eligibility.
+
+### Architecture
+
+1. **Document preparation** (`app/services/trial_document_service.py`) turns each
+   normalized trial into up to **three semantically distinct documents** instead
+   of one unstructured blob: `OVERVIEW` (title, summary, description, keywords,
+   phase), `CONDITIONS_INTERVENTIONS` (diseases + treatments), and `ELIGIBILITY`
+   (criteria + demographics). Each document carries provenance metadata
+   (`trial_id`, `registry_source`, `registry_id`, `source_url`) and a SHA-256
+   `content_hash` of its text. Empty variants are skipped so no meaningless
+   vectors are stored.
+2. **Embedding engine** (`app/services/embedding_service.py`) provides a
+   configurable, replaceable embedder (`EMBEDDING_PROVIDER`). It records the
+   provider, model name, model version, and dimension with every indexed run.
+3. **Vector store** (`app/integrations/vector_store/`) stores embeddings with
+   scalar metadata. Each vector is keyed by a stable document id
+   (`"{trial_id}::{variant}"`) so re-indexing is an **idempotent upsert** and
+   duplicates are impossible.
+4. **Indexing service** (`app/services/semantic_index_service.py`) computes each
+   document's content hash and only re-embeds documents whose searchable text
+   actually changed. Full scans prune vectors that no longer correspond to any
+   trial document. Every run is recorded in `semantic_index_runs`; per-document
+   outcomes are recorded in `trial_index_records`.
+5. **Retrieval service** (`app/services/semantic_search_service.py`) embeds the
+   query, searches the vector store, collapses multiple document hits per trial
+   (keeping the best score), and resolves the survivors against PostgreSQL.
+   Hits whose trial no longer exists are skipped — the vector store is a derived
+   index and **PostgreSQL remains the source of truth**.
+
+### Embedding model configuration
+
+The default baseline is `sentence-transformers/all-MiniLM-L6-v2`, a lightweight
+general-purpose model intended for local development. It is **not medically
+validated**. The architecture is deliberately model-agnostic so a biomedical or
+multilingual model can be evaluated later by changing `EMBEDDING_MODEL_NAME`
+(re-run with `rebuild=true` so all vectors are regenerated in the new space).
+
+| `EMBEDDING_PROVIDER` | Behaviour |
+| --- | --- |
+| `auto` *(default)* | Use Sentence Transformers **if installed**, otherwise fall back to the offline deterministic embedder |
+| `sentence_transformers` | Always use the real model; fail loudly (`EmbeddingUnavailableError`) if the dependency is missing |
+| `deterministic` | Force the dependency-free feature-hashing embedder (offline/CI only; not a semantic model) |
+
+`VECTOR_STORE_PROVIDER` mirrors this: `auto` uses ChromaDB when installed and
+otherwise falls back to an in-process store; `chroma` requires it; `memory`
+forces the non-persistent store.
+
+### ChromaDB setup
+
+ChromaDB is an **optional** dependency. Install it for real persistent retrieval:
+
+```bash
+cd apps/api
+pip install "chromadb>=0.5,<2.0" "sentence-transformers>=3.0,<6.0"
+```
+
+With `VECTOR_STORE_PROVIDER=auto` (or `chroma`), vectors are persisted to
+`CHROMA_PERSIST_DIRECTORY` (default `./.chroma`, already git-ignored) in the
+`CHROMA_COLLECTION_NAME` collection using cosine space. No server is required —
+a local `PersistentClient` is used. If ChromaDB (or Sentence Transformers) is not
+installed, the API still starts and semantic search still works using the
+in-memory / deterministic fallback.
+
+### Indexing workflow
+
+```bash
+# 1) Ingest/refresh trials (Phase 02)
+python scripts/sync_clinicaltrials.py --status RECRUITING --max-studies 50
+
+# 2) Build the semantic index. Unchanged documents are skipped via content hashes.
+python scripts/reindex_semantic.py
+
+# Full rebuild (wipes stored vectors and re-embeds everything)
+python scripts/reindex_semantic.py --rebuild
+
+# Inspect index status
+python scripts/reindex_semantic.py --status
+```
+
+Indexing is also available over the protected admin API (see below). To index
+trials **automatically** as they change during a registry sync, set
+`SEMANTIC_INDEX_ON_SYNC=true`. This is **off by default** so embeddings are never
+generated as a side-effect of ingestion unless explicitly enabled. Indexing
+failures are recorded per document and never abort or corrupt the registry sync.
+
+### API usage examples
+
+```bash
+# Basic natural-language search
+curl "http://localhost:8000/api/v1/search/semantic?q=type%202%20diabetes%20studies%20in%20India"
+
+# With a result limit and metadata filters
+curl "http://localhost:8000/api/v1/search/semantic?q=breast+cancer+immunotherapy&limit=5&status=RECRUITING&country=India&phase=PHASE3&condition=breast"
+```
+
+```jsonc
+{
+  "query": "type 2 diabetes studies in India",
+  "limit": 10,
+  "total": 1,
+  "results": [
+    {
+      "trial_id": "…",
+      "registry_source": "clinicaltrials_gov",
+      "registry_id": "NCT…",
+      "title": "…",
+      "conditions": ["Type 2 Diabetes Mellitus"],
+      "recruitment_status": "RECRUITING",
+      "study_phase": "PHASE3",
+      "locations": ["Mumbai, India"],
+      "countries": ["India"],
+      "similarity_score": 0.42,
+      "source_url": "https://clinicaltrials.gov/study/NCT…",
+      "registry_last_updated_date": "2026-12-01",
+      "freshness": { "status": "FRESH", "…": "…" }
+    }
+  ],
+  "applied_filters": { "country": "India" },
+  "similarity_notice": "Similarity scores measure semantic closeness … NOT a clinical eligibility assessment …"
+}
+```
+
+Metadata filters are supported at the vector-store level for
+`recruitment_status` and post-retrieval for `country`, `phase`, and `condition`.
+
+### Re-indexing instructions
+
+- **Incremental (default):** `python scripts/reindex_semantic.py` re-embeds only
+  documents whose content hash changed and (optionally) prunes stale vectors.
+- **Full rebuild:** `python scripts/reindex_semantic.py --rebuild` — required
+  after changing `EMBEDDING_MODEL_NAME`, `EMBEDDING_MODEL_VERSION`,
+  `DETERMINISTIC_EMBEDDING_DIMENSION`, or when the vector store is corrupt.
+- **Via API:** `POST /api/v1/admin/semantic/reindex` with
+  `{"rebuild": true, "prune": true, "limit": 500}`.
+- A full scan with a changed model auto-rebuilds; an incremental pass over a
+  subset of trials never wipes vectors belonging to other trials.
+
+### Known limitations
+
+- The baseline embedding model is **general-purpose and not medically validated**;
+  biomedical terminology may be represented imperfectly.
+- Only `recruitment_status` is filtered inside the vector store; `country`,
+  `phase`, and `condition` filters are applied after over-fetching candidates, so
+  an over-aggressive filter can return fewer than `limit` results.
+- ChromaDB and Sentence Transformers are optional; without them retrieval uses an
+  in-process store and a deterministic (lexical, not semantic) embedder.
+- Similarity reflects *textual* closeness only. It does not read eligibility
+  criteria against a patient profile and must never be treated as a
+  recommendation, diagnosis, or eligibility decision.
+
+---
+
 ## Available API Endpoints
 
 | Method | Endpoint | Auth | Description |
@@ -313,11 +508,14 @@ capabilities — the matrix and unsupported operations are documented in
 | `GET` | `/api/v1/trials/search` | Public | Keyword search (`q`) + filters + pagination |
 | `GET` | `/api/v1/trials/{registry_id}` | Public | Full normalized trial details, parsed criteria, sites, contacts, and status history |
 | `GET` | `/api/v1/registries/status` | Public | Configured registries, integration readiness, trial counts, and latest sync telemetry |
+| `GET` | `/api/v1/search/semantic` | Public | Semantic (natural-language) trial retrieval (`q`, `limit`, `status`, `country`, `phase`, `condition`) |
 | `POST` | `/api/v1/admin/sync/run` | `X-Admin-API-Key` | Adapter-driven synchronization for any registry (incremental by default) |
 | `GET` | `/api/v1/admin/sync/status` | `X-Admin-API-Key` | Per-registry sync health, watermarks, capabilities, and scheduler config |
 | `GET` | `/api/v1/admin/sync/history` | `X-Admin-API-Key` | Recent synchronization runs (`registry_code`, `limit`) |
 | `GET` | `/api/v1/admin/sync/errors` | `X-Admin-API-Key` | Recent ingestion/normalization failures for troubleshooting |
 | `POST` | `/api/v1/admin/sync/clinicaltrials` | `X-Admin-API-Key` | Triggers idempotent ClinicalTrials.gov API v2 ingestion (Phase 01 route, retained) |
+| `POST` | `/api/v1/admin/semantic/reindex` | `X-Admin-API-Key` | Full or bounded semantic (re-)indexing of stored trials |
+| `GET` | `/api/v1/admin/semantic/status` | `X-Admin-API-Key` | Semantic index health, embedding configuration, and latest run |
 
 ---
 
@@ -357,7 +555,7 @@ ruff check app tests
 ruff format --check app tests
 ```
 
-All automated tests use mocked HTTP transports and isolated SQLite databases — they do **not** depend on live ClinicalTrials.gov availability.
+All automated tests use mocked HTTP transports and isolated SQLite databases — they do **not** depend on live ClinicalTrials.gov availability. Semantic tests **inject a mocked/deterministic embedding model and an in-process vector store**, so CI never downloads a real model or requires ChromaDB.
 
 ---
 
@@ -385,6 +583,16 @@ All automated tests use mocked HTTP transports and isolated SQLite databases —
 - [x] Background synchronization scheduler (APScheduler, env-configurable)
 - [x] Protected administrative monitoring endpoints (`status` / `history` / `errors` / `run`)
 - [x] Automated tests for ingestion, dedup, change detection, retries, pagination, adapters & freshness
+
+### Completed (Phase 03)
+- [x] Configurable embedding engine (Sentence Transformers baseline with graceful fallback; model name/version recorded)
+- [x] Trial document preparation into semantically distinct variants (overview / conditions & interventions / eligibility)
+- [x] ChromaDB-backed persistent vector retrieval with an in-process fallback
+- [x] Content-hash idempotent indexing (upsert by stable document id; no duplicates; re-index only on change; stale-vector pruning)
+- [x] Semantic retrieval resolved against PostgreSQL with configurable limits and metadata filters
+- [x] Public `GET /api/v1/search/semantic` and protected `/api/v1/admin/semantic/*` endpoints
+- [x] Modular sync→index integration (`on_trial_changed` hook, `SEMANTIC_INDEX_ON_SYNC`) and `scripts/reindex_semantic.py`
+- [x] Automated tests with mocked embedding models (no real model download in CI)
 
 ### Planned Next Phases
 - [ ] Hybrid retrieval (BM25 + Sentence Transformers + ChromaDB + Reciprocal Rank Fusion)

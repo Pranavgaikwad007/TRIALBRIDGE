@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -11,6 +12,7 @@ from app.integrations.registries.base import BaseRegistryConnector, RegistrySear
 from app.integrations.registries.exceptions import RegistryAPIError
 from app.models.enums import RegistryCode, SyncRunStatus, SyncTrigger
 from app.models.registry_sync import SyncRun
+from app.models.trial import Trial
 from app.repositories.registry_sync_repository import RegistrySyncRepository
 from app.repositories.trial_repository import TrialRepository
 from app.services.normalizer import TrialNormalizationError, normalize_clinicaltrials_gov_study
@@ -47,6 +49,16 @@ class IngestionService:
             f"No normalizer registered for registry '{self.connector.registry_code}'."
         )
 
+    @staticmethod
+    def _notify_change(hook: Callable[[Trial], None], trial: Trial) -> None:
+        """Invoke a post-persistence hook, isolating failures from ingestion."""
+        try:
+            hook(trial)
+        except Exception:  # pragma: no cover - defensive: hooks must never break sync
+            logger.exception(
+                "Post-persistence hook failed for trial %s; ingestion is unaffected.", trial.id
+            )
+
     def sync(
         self,
         params: RegistrySearchParams,
@@ -54,8 +66,15 @@ class IngestionService:
         max_studies: int = 50,
         max_pages: int = 5,
         trigger: SyncTrigger = SyncTrigger.MANUAL,
+        on_trial_changed: Callable[[Trial], None] | None = None,
     ) -> SyncRun:
-        """Fetch, validate, normalize, and upsert trials matching search parameters."""
+        """Fetch, validate, normalize, and upsert trials matching search parameters.
+
+        ``on_trial_changed`` is an optional hook invoked after a trial is inserted
+        or updated (never for unchanged records). It lets a higher orchestration
+        layer trigger derived work such as semantic indexing without coupling the
+        ingestion service to the vector store.
+        """
         query_metadata = {
             "condition": params.condition,
             "statuses": [s.value for s in params.statuses],
@@ -101,7 +120,7 @@ class IngestionService:
                     candidate_id = _safe_registry_id(raw_study)
                     try:
                         normalized = self._normalize_study(raw_study)
-                        _, action = self.trial_repo.upsert(normalized, sync_run_id=run_id)
+                        trial, action = self.trial_repo.upsert(normalized, sync_run_id=run_id)
                         if action == "inserted":
                             inserted_count += 1
                         elif action == "updated":
@@ -109,6 +128,8 @@ class IngestionService:
                         else:
                             unchanged_count += 1
                         self.session.commit()
+                        if on_trial_changed is not None and action in ("inserted", "updated"):
+                            self._notify_change(on_trial_changed, trial)
                     except TrialNormalizationError as exc:
                         self.session.rollback()
                         failed_count += 1

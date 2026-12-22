@@ -96,6 +96,10 @@ class TrialService:
             source_available=source_available,
         )
 
+    def freshness_for(self, trial: Trial) -> TrialFreshnessResponse:
+        """Public accessor for a trial's internal data-freshness classification."""
+        return self._freshness_for(trial)
+
     def list_trials(
         self,
         *,

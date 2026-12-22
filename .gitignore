@@ -60,6 +60,7 @@ apps/web/.env.local
 apps/web/.next/
 apps/web/node_modules/
 
-# ChromaDB (future semantic retrieval phase)
+# ChromaDB (Phase 03 semantic retrieval)
 chroma_data/
+.chroma/
 *.chroma/
