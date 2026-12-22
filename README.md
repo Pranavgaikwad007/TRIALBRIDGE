@@ -8,6 +8,8 @@ TrialBridge helps patients discover relevant clinical trials across Indian and i
 
 > **Safety Notice (Phase 05):** TrialBridge can compare a **structured patient profile** against published trial criteria and return **explainable, criterion-level potential matches**. It is a **discovery and information-support platform**, **not** a medical diagnosis tool, **not** a clinical eligibility authority, and **not** a medical device. It never labels a patient *eligible* or *ineligible*, never computes a probability of eligibility, and every result must be confirmed by authorised clinical investigators. Development, tests, and fixtures use **synthetic profiles only** — no real patient information. See [Privacy, security & clinical safety](#privacy-security--clinical-safety-phase-05).
 
+> **Safety Notice (Phase 06):** TrialBridge's patient-facing web app **presents registry data** — it never fabricates trial records, recruitment statuses, coordinates or eligibility outcomes. A registry `RECRUITING` status is **not** proof that a hospital has an open place, and three-state results (`MATCH` / `DOES_NOT_MATCH` / `UNKNOWN`) are shown as-is with `UNKNOWN` **never** styled as success. Missing information is preserved as *unknown*, never as *absence*. See [Patient Experience (Phase 06)](#patient-experience-phase-06).
+
 
 ---
 
@@ -30,7 +32,7 @@ TrialBridge addresses this starting with a reliable, auditable, multi-registry i
 | **Backend** | Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy 2.0, Alembic, HTTPX |
 | **Database** | PostgreSQL 16 (with JSONB); SQLite compatibility for local tests |
 | **Retrieval & AI (Phase 03 + 04 + 05)** | Hybrid retrieval: dependency-free Okapi BM25 keyword search + Sentence Transformers / ChromaDB semantic search, fused with Reciprocal Rank Fusion and configurable relevance signals. Phase 05 adds a deterministic, explainable patient-vs-criteria eligibility engine with an **optional, disabled-by-default** LLM interpretation layer (structured outputs validated with Pydantic) |
-| **Frontend (Prepared)** | Next.js, TypeScript, Tailwind CSS (`apps/web/ARCHITECTURE.md`) |
+| **Frontend (Phase 06)** | Next.js 15 (App Router) · React 19 · TypeScript (strict), Tailwind CSS, TanStack Query v5, React Hook Form + Zod, Radix UI primitives, Vitest + Testing Library (`apps/web/ARCHITECTURE.md`) |
 | **Infrastructure** | Docker, Docker Compose, Git & GitHub, environment-based configuration |
 
 ---
@@ -63,7 +65,7 @@ flowchart LR
     DB[("PostgreSQL 16")]
     Vectors[("ChromaDB<br/>(derived, rebuildable index)")]
     Keywords[("In-process BM25 index<br/>(derived, rebuildable)")]
-    Web["apps/web (Planned Next.js UI)"]
+    Web["apps/web (Next.js 15 UI)"]
 
     CTG --> Conn
     CTRI -. "Interface ready" .-> Conn
@@ -83,7 +85,7 @@ flowchart LR
     Hybrid --> BM25Idx
     Hybrid --> SemSearch
     Sync -. "on_trial_changed (optional)" .-> SemIndex
-    Web -. "Planned" .-> REST
+    Web --> REST
 ```
 
 ### Monorepo Structure
@@ -115,7 +117,14 @@ TRIALBRIDGE/
 │   │   ├── Dockerfile
 │   │   ├── pyproject.toml
 │   │   └── requirements.txt
-│   └── web/                      # Reserved for Next.js frontend (architecture documented)
+│   └── web/                      # Next.js 15 patient frontend (App Router)
+│       ├── src/app/(public)/     # Landing, trial discovery list & [registryId] detail, about/how-it-works/privacy
+│       ├── src/app/app/          # Patient workspace: dashboard, profile, medical, matches, saved, settings
+│       ├── src/components/       # app/ common/ matching/ patient/ trials/ layout/ ui/
+│       ├── src/lib/              # Typed API client, hooks, patient/trial helpers, session store
+│       ├── src/types/api.ts      # Typed mirrors of FastAPI response schemas
+│       ├── ARCHITECTURE.md       # Frontend architecture, data flow, safety rules
+│       └── README.md             # Setup, scripts, routes, patient access
 ├── docs/
 │   ├── architecture.md           # System, sync, semantic-search & ER diagrams
 │   ├── registry-capabilities.md  # Registry capability matrix & gaps
@@ -939,6 +948,78 @@ curl "http://localhost:8000/api/v1/matches/<evaluation_id>" \
 
 ---
 
+## Patient Experience (Phase 06)
+
+Phase 06 adds the **patient-facing Next.js application** in `apps/web`, a typed,
+safety-conscious client over the Phase 01–05 backend. It is a genuine part of the
+product — not a mock — but it is deliberately a **thin presentation layer**: it
+renders registry data returned by the API and never invents records, coordinates,
+recruitment statuses or eligibility outcomes.
+
+### Application structure
+
+| Area | Routes | Purpose |
+| --- | --- | --- |
+| **Public** | `/`, `/trials`, `/trials/{registryId}`, `/about`, `/how-it-works`, `/privacy` | Landing, keyword/hybrid trial discovery, full trial detail with parsed criteria, sites & status history |
+| **Patient workspace** | `/app/dashboard`, `/app/profile`, `/app/profile/onboarding`, `/app/medical`, `/app/matches`, `/app/matches/{evaluationId}`, `/app/saved`, `/app/settings` | Profile creation, medical facts, explainable matching, saved trials and connection settings |
+
+Every `/app/*` route except Settings is wrapped in a **`PatientAccessGate`** so a
+patient never sees gated UI without a connected session; Settings is where the
+connection is made.
+
+### Patient access model (development scaffold)
+
+The backend protects patient-data routes with a dedicated `X-Patient-API-Key`
+scope (least privilege, separate from the admin key). The frontend models this as
+a **session** — `(apiKey, patientId)` — held in **`sessionStorage`** (cleared when
+the tab closes) and exposed reactively. The key is attached **only** to
+patient-scoped requests and is **never** placed in a URL.
+
+> **SECURITY LIMITATION.** There is **no per-user identity or authorisation** in
+> the backend yet. This key is a **development scaffold**, not real
+> authentication, and it fails closed on the server. Never use real patient
+> information with this build.
+
+### Safety rules enforced in the UI
+
+- **Three-state outcomes** are shown as `MATCH` / `DOES_NOT_MATCH` / `UNKNOWN`, and
+  `UNKNOWN` is **never** styled as success or as a negative finding.
+- **Missing information is preserved.** An omitted fact reads as *"nothing has been
+  recorded here yet"* — never as *"none"*.
+- **Registry status ≠ site availability.** A registry `RECRUITING` label is always
+  rendered distinctly from (unverified) hospital availability.
+- **Original registry wording is always retained** alongside any normalised text.
+- **Distance / proximity never overrides clinical relevance**, and proximity is
+  never treated as evidence of clinical eligibility.
+- **Synthetic-data notice** is shown wherever patient data is entered or displayed.
+
+### Running the frontend
+
+```bash
+cd apps/web
+npm install
+cp .env.example .env.local   # optional; sensible defaults apply
+npm run dev                  # http://localhost:3000
+```
+
+By default the app proxies `/api/proxy/*` to `TRIALBRIDGE_API_ORIGIN`
+(default `http://localhost:8000`), so no CORS setup is required for local
+development. Set `NEXT_PUBLIC_API_BASE_URL` to point directly at a deployed API.
+See [apps/web/README.md](apps/web/README.md) and
+[apps/web/ARCHITECTURE.md](apps/web/ARCHITECTURE.md) for details.
+
+### Frontend testing
+
+```bash
+cd apps/web
+npm run lint        # ESLint
+npm run typecheck   # tsc --noEmit
+npm run test        # Vitest (jsdom + Testing Library)
+npm run build       # production build
+```
+
+---
+
 ## Available API Endpoints
 
 | Method | Endpoint | Auth | Description |
@@ -1066,8 +1147,19 @@ All automated tests use mocked HTTP transports and isolated SQLite databases —
 - [x] Patient (`X-Patient-API-Key`) and trial-criteria endpoints with least-privilege scoping, fail-closed auth and validation
 - [x] Synthetic-fixture test suite covering validation, all three outcomes, unit conversion, inclusion/exclusion, ambiguous criteria, invalid LLM responses, history and access control
 
+### Completed (Phase 06)
+- [x] Patient-facing Next.js 15 (App Router) + React 19 + TypeScript (strict) + Tailwind CSS application in `apps/web`
+- [x] Typed API client (single `ApiError` normalisation, patient-key scoping, abort support) and TanStack Query data hooks mirroring the backend contract 1:1
+- [x] Public experience: landing, hybrid trial discovery with filters, full trial detail (criteria, sites, status history), about/how-it-works/privacy
+- [x] Patient workspace routes: dashboard, profile, onboarding, medical, matches, match evaluation detail, saved, settings — all gated by `PatientAccessGate`
+- [x] Explainable match workbench and criterion-by-criterion evaluation views using the three-state (MATCH / DOES_NOT_MATCH / UNKNOWN) vocabulary
+- [x] Session management (`sessionStorage`; cleared on tab close) with the patient key attached only to patient-scoped requests
+- [x] Safety rules enforced in the UI: registry status ≠ site availability, missing information preserved (never as "none"), `UNKNOWN` never styled as success, synthetic-data notices
+- [x] Vitest + Testing Library suite (9 files / 58 tests) covering the client, session store, patient helpers, onboarding schema, access gate and views
+- [x] Frontend docs (`apps/web/README.md`, `apps/web/ARCHITECTURE.md`)
+
 ### Planned Next Phases
-- [ ] Patient-facing Next.js + TypeScript + Tailwind CSS UI in `apps/web` (Phase 06)
+- [ ] Geolocation & research-centre discovery: geocoding, distance search, map UI and site verification states (Phase 07)
 - [ ] Authorised CTRI structured-data integration (via ICMR-NIMS or WHO ICTRP dataset)
 - [ ] Authorised hospital-level availability verification workflow
 - [ ] Shared/persistent keyword index for multi-worker deployments
