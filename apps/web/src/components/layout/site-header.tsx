@@ -1,6 +1,7 @@
 'use client';
 
 import { Menu, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import * as React from 'react';
@@ -10,14 +11,15 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 const PUBLIC_NAV = [
-  { href: '/trials', label: 'Clinical Trials' },
-  { href: '/centres', label: 'Research Centres' },
-  { href: '/how-it-works', label: 'How it works' },
-  { href: '/about', label: 'About' },
-  { href: '/privacy', label: 'Privacy & safety' },
+  { href: '/trials', label: 'trials' },
+  { href: '/centres', label: 'centres' },
+  { href: '/how-it-works', label: 'how' },
+  { href: '/about', label: 'about' },
+  { href: '/privacy', label: 'privacy' },
 ];
 
 export function SiteHeader() {
+  const t = useTranslations();
   const pathname = usePathname();
   const [open, setOpen] = React.useState(false);
 
@@ -43,7 +45,7 @@ export function SiteHeader() {
                     active && 'text-foreground',
                   )}
                 >
-                  {item.label}
+                  {t(item.label)}
                 </Link>
               );
             })}
@@ -52,13 +54,13 @@ export function SiteHeader() {
 
         <div className="hidden items-center gap-2 md:flex">
           <Button asChild variant="ghost" size="sm">
-            <Link href="/login">Sign in</Link>
+            <Link href="/login">{t('login')}</Link>
           </Button>
           <Button asChild variant="ghost" size="sm">
-            <Link href="/app/account">Account</Link>
+            <Link href="/app/account">{t('account')}</Link>
           </Button>
           <Button asChild size="sm">
-            <Link href="/trials">Explore Clinical Trials</Link>
+            <Link href="/trials">{t('explore')}</Link>
           </Button>
         </div>
 
@@ -67,7 +69,7 @@ export function SiteHeader() {
           className="inline-flex size-10 items-center justify-center rounded-md text-foreground md:hidden"
           aria-expanded={open}
           aria-controls="mobile-nav"
-          aria-label={open ? 'Close menu' : 'Open menu'}
+          aria-label={open ? t('close') : t('open')}
           onClick={() => setOpen((value) => !value)}
         >
           {open ? <X className="size-5" /> : <Menu className="size-5" />}
@@ -83,15 +85,15 @@ export function SiteHeader() {
                 href={item.href}
                 className="rounded-md px-2 py-3 text-sm font-medium text-foreground hover:bg-secondary"
               >
-                {item.label}
+                {t(item.label)}
               </Link>
             ))}
             <div className="mt-2 flex flex-col gap-2 pb-2">
               <Button asChild variant="outline">
-                <Link href="/app/dashboard">Dashboard</Link>
+                <Link href="/app/dashboard">{t('dashboard')}</Link>
               </Button>
               <Button asChild>
-                <Link href="/trials">Explore Clinical Trials</Link>
+                <Link href="/trials">{t('explore')}</Link>
               </Button>
             </div>
           </nav>

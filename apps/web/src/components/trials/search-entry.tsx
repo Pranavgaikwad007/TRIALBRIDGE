@@ -1,6 +1,7 @@
 'use client';
 
 import { Search } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
 import * as React from 'react';
 
@@ -24,6 +25,7 @@ const EXAMPLE_QUERIES = [
  * for results.
  */
 export function SearchEntry({ className }: { className?: string }) {
+  const t = useTranslations();
   const router = useRouter();
   const [query, setQuery] = React.useState('');
 
@@ -38,14 +40,14 @@ export function SearchEntry({ className }: { className?: string }) {
       <form onSubmit={submit} role="search" className="flex flex-col gap-2 sm:flex-row">
         <div className="flex-1">
           <Label htmlFor="landing-search" className="sr-only">
-            Describe the clinical trial you are looking for
+            {t('searchLabel')}
           </Label>
           <Input
             id="landing-search"
             name="q"
             type="search"
             autoComplete="off"
-            placeholder="e.g. clinical trials for Type 2 diabetes"
+            placeholder={t('placeholder')}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             className="h-12 bg-card text-base"
@@ -53,7 +55,7 @@ export function SearchEntry({ className }: { className?: string }) {
         </div>
         <Button type="submit" size="lg" className="h-12 sm:w-auto">
           <Search aria-hidden="true" />
-          Explore Clinical Trials
+          {t('explore')}
         </Button>
       </form>
       <div className="mt-3 flex flex-wrap gap-2">

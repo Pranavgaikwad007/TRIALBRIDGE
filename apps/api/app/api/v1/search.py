@@ -24,6 +24,7 @@ from app.services.semantic_search_service import (
     build_semantic_search_response,
 )
 from app.services.trial_service import TrialService
+from app.services.multilingual_query import understand_query
 
 router = APIRouter(prefix="/search", tags=["search"])
 
@@ -100,6 +101,7 @@ def hybrid_search(
         max_length=500,
         description="Natural-language description of the trial being sought.",
     ),
+    language: str | None = Query(default=None, max_length=12),
     limit: int | None = Query(
         default=None,
         ge=1,
@@ -158,11 +160,15 @@ def hybrid_search(
         longitude=longitude,
         radius_km=radius_km if (latitude is not None and longitude is not None) else None,
     )
+    understanding = understand_query(q, language)
     try:
-        outcome = service.search(q, limit=limit, filters=filters)
+        outcome = service.search(understanding.retrieval_query, limit=limit, filters=filters)
     except HybridSearchConfigError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
         ) from exc
-    return build_hybrid_search_response(outcome, trial_service=TrialService(db, settings))
+    response = build_hybrid_search_response(outcome, trial_service=TrialService(db, settings))
+    response.query = q
+    response.query_understanding = understanding
+    return response

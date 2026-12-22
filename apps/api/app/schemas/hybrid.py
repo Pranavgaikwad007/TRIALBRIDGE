@@ -15,6 +15,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.schemas.trial import TrialFreshnessResponse
+from app.services.multilingual_query import QueryUnderstanding
 
 RANKING_NOTICE = (
     "Hybrid ranking combines keyword (BM25) and semantic (vector) retrieval with "
@@ -95,6 +96,7 @@ class HybridSearchResponse(BaseModel):
     """Envelope for a hybrid search response."""
 
     query: str
+    query_understanding: QueryUnderstanding | None = None
     limit: int
     total: int
     results: list[HybridSearchResult] = Field(default_factory=list)
