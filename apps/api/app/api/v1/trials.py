@@ -5,10 +5,18 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from app.api.deps import get_eligibility_criteria_service
+from app.core.config import Settings, get_settings
 from app.core.database import get_db
+from app.core.security import require_admin_access
 from app.models.enums import RecruitmentStatus
 from app.schemas.common import PaginatedResponse
+from app.schemas.eligibility import (
+    EligibilityExtractionRequest,
+    TrialEligibilityCriteriaResponse,
+)
 from app.schemas.trial import TrialDetailResponse, TrialSummaryResponse
+from app.services.eligibility_criteria_service import EligibilityCriteriaService
 from app.services.trial_service import TrialService
 
 router = APIRouter(prefix="/trials", tags=["trials"])
@@ -111,3 +119,77 @@ def get_trial_by_registry_id(
             detail=f"Trial '{registry_id}' not found.",
         )
     return trial
+
+
+@router.get(
+    "/{registry_id}/eligibility-criteria",
+    response_model=TrialEligibilityCriteriaResponse,
+    summary="Get structured eligibility criteria for a trial",
+)
+def get_trial_eligibility_criteria(
+    registry_id: str,
+    registry_source: str | None = Query(default=None, max_length=50),
+    use_llm: bool = Query(
+        default=False,
+        description=(
+            "Allow the optional LLM-assisted interpreter for complex criteria when "
+            "configured. Disabled by default."
+        ),
+    ),
+    service: EligibilityCriteriaService = Depends(get_eligibility_criteria_service),
+) -> TrialEligibilityCriteriaResponse:
+    """Return a trial's structured eligibility criteria, extracting them on demand.
+
+    The original registry text is always preserved on every criterion. Criteria
+    that cannot be interpreted with confidence are kept with ``requires_review``
+    and evaluate to UNKNOWN rather than being force-fit into a wrong structure.
+    """
+    response = service.criteria_for_registry_id(
+        registry_id, registry_source=registry_source, use_llm=use_llm
+    )
+    if response is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Trial '{registry_id}' not found.",
+        )
+    return response
+
+
+@router.post(
+    "/{registry_id}/eligibility-criteria/extract",
+    response_model=TrialEligibilityCriteriaResponse,
+    summary="(Re-)extract structured eligibility criteria for a trial",
+    dependencies=[Depends(require_admin_access)],
+)
+def extract_trial_eligibility_criteria(
+    registry_id: str,
+    payload: EligibilityExtractionRequest | None = None,
+    registry_source: str | None = Query(default=None, max_length=50),
+    settings: Settings = Depends(get_settings),
+    service: EligibilityCriteriaService = Depends(get_eligibility_criteria_service),
+) -> TrialEligibilityCriteriaResponse:
+    """(Re-)extract and persist a trial's structured criteria.
+
+    This is an administrative operation (it may invoke the optional LLM
+    interpreter and rewrites the stored criteria), so it is protected by the
+    administrative key. Re-extraction replaces the stored criteria for the trial;
+    the original registry text is preserved on every row.
+    """
+    if not settings.eligibility_extraction_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Eligibility-criteria extraction is disabled by configuration.",
+        )
+    body = payload or EligibilityExtractionRequest()
+    response = service.extract_for_registry_id(
+        registry_id,
+        registry_source=registry_source,
+        use_llm=body.use_llm,
+        limit=body.limit,
+    )
+    if response is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Trial '{registry_id}' not found.",
+        )
+    return response

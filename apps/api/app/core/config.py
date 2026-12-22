@@ -142,10 +142,47 @@ class Settings(BaseSettings):
     hybrid_signal_geography_weight: float = Field(default=0.2, ge=0.0, le=5.0)
     hybrid_signal_freshness_weight: float = Field(default=0.1, ge=0.0, le=5.0)
 
+    # ------------------------------------------------------------------
+    # Patient eligibility intelligence (Phase 05)
+    # ------------------------------------------------------------------
+    # Master switch for the patient matching endpoints.
+    matching_enabled: bool = True
+    # Patient-related endpoints are protected by a dedicated data-access key,
+    # separate from the administrative key, so patient data access can be scoped
+    # independently (least privilege).
+    patient_data_api_key: str | None = None
+    # Allows unauthenticated patient-data access ONLY when APP_ENV=development.
+    # Fails closed otherwise. Never enable outside local development.
+    patient_allow_dev_open: bool = False
+    # How many relevant trials (from hybrid search) are evaluated per match run.
+    matching_trial_limit: int = Field(default=5, ge=1, le=50)
+    matching_max_trial_limit: int = Field(default=20, ge=1, le=100)
+    # Structured eligibility-criteria extraction.
+    eligibility_extraction_enabled: bool = True
+    # Minimum rule-based confidence for a criterion to be treated as structured.
+    # Below this threshold the criterion is preserved but marked "requires review"
+    # and evaluates to UNKNOWN rather than being force-fit into a wrong structure.
+    eligibility_min_confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    # Optional LLM-assisted interpretation of complex natural-language criteria.
+    # Disabled by default: deterministic rule-based extraction handles simple,
+    # clearly structured criteria, and everything else stays UNKNOWN / review.
+    eligibility_llm_enabled: bool = False
+    eligibility_llm_provider: Literal["none", "openai_compatible"] = "none"
+    eligibility_llm_model: str | None = None
+    eligibility_llm_api_key: str | None = None
+    eligibility_llm_base_url: str | None = None
+    eligibility_llm_timeout_seconds: float = Field(default=30.0, gt=0)
+    # Hard cap so a single trial can never trigger an unbounded number of LLM calls.
+    eligibility_llm_max_criteria: int = Field(default=20, ge=0, le=200)
+    # Maximum number of medical facts accepted on a single patient profile.
+    patient_profile_max_facts: int = Field(default=500, ge=1, le=5000)
+
     @field_validator(
         "sync_alert_webhook_url",
         "embedding_model_version",
         "embedding_cache_dir",
+        "eligibility_llm_model",
+        "eligibility_llm_base_url",
         mode="before",
     )
     @classmethod
@@ -201,7 +238,12 @@ class Settings(BaseSettings):
             return [str(item).strip() for item in value if str(item).strip()]
         return []
 
-    @field_validator("admin_api_key", mode="before")
+    @field_validator(
+        "admin_api_key",
+        "patient_data_api_key",
+        "eligibility_llm_api_key",
+        mode="before",
+    )
     @classmethod
     def empty_key_to_none(cls, value: object) -> str | None:
         if value is None:

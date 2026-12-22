@@ -15,9 +15,12 @@ from app.integrations.registries.clinicaltrials_gov import ClinicalTrialsGovConn
 from app.integrations.vector_store import VectorStore
 from app.integrations.vector_store import get_vector_store as _get_vector_store
 from app.services.bm25_index_service import BM25IndexService
+from app.services.eligibility_criteria_service import EligibilityCriteriaService
+from app.services.eligibility_matching_service import EligibilityMatchingService
 from app.services.embedding_service import EmbeddingModel
 from app.services.embedding_service import get_embedding_model as _get_embedding_model
 from app.services.hybrid_search_service import HybridSearchService
+from app.services.patient_service import PatientProfileService
 from app.services.semantic_index_service import SemanticIndexService
 from app.services.semantic_search_service import SemanticSearchService
 
@@ -91,3 +94,36 @@ def get_hybrid_search_service(
 ) -> HybridSearchService:
     """Provide a hybrid retrieval service combining BM25 and semantic retrieval."""
     return HybridSearchService(db, bm25, semantic, settings)
+
+
+def get_patient_profile_service(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> PatientProfileService:
+    """Provide a patient-profile service bound to the request session."""
+    return PatientProfileService(db, settings)
+
+
+def get_eligibility_criteria_service(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> EligibilityCriteriaService:
+    """Provide the structured eligibility-criteria extraction service."""
+    return EligibilityCriteriaService(db, settings)
+
+
+def get_eligibility_matching_service(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    hybrid: HybridSearchService = Depends(get_hybrid_search_service),
+    criteria: EligibilityCriteriaService = Depends(get_eligibility_criteria_service),
+) -> EligibilityMatchingService:
+    """Provide the explainable patient-to-trial matching service.
+
+    Trial discovery is delegated to the existing hybrid search engine and
+    criteria extraction to the shared criteria service, so matching never
+    evaluates every trial.
+    """
+    return EligibilityMatchingService(
+        db, settings, hybrid=hybrid, criteria_service=criteria
+    )

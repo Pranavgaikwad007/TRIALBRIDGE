@@ -1,6 +1,6 @@
 # TrialBridge System Architecture
 
-## Component Overview (Phase 01 + Phase 02 + Phase 03 + Phase 04)
+## Component Overview (Phase 01 + Phase 02 + Phase 03 + Phase 04 + Phase 05)
 
 ```mermaid
 flowchart LR
@@ -22,16 +22,21 @@ flowchart LR
         BM25["BM25 Keyword Index<br/>(in-process, derived)"]
         Search["Semantic Search Service<br/>(resolve hits to PostgreSQL)"]
         Hybrid["Hybrid Search Service<br/>(BM25 + semantic -> RRF)"]
+        PatientSvc["Patient Profile Service<br/>(provenance-first)"]
+        CriteriaSvc["Eligibility Criteria Extractor<br/>(rule-based, deterministic)"]
+        LLM["Optional LLM Interpretation<br/>(disabled by default)"]
+        Eval["Criterion Evaluation Engine<br/>(MATCH / DOES_NOT_MATCH / UNKNOWN)"]
+        Match["Eligibility Matching Service<br/>(discover -> extract -> evaluate)"]
         Repos["SQLAlchemy Repositories"]
-        Routes["REST API<br/>(/health, /api/v1/*)<br/>incl. /admin/sync/*,<br/>/admin/semantic/*,<br/>/admin/hybrid/*"]
+        Routes["REST API<br/>(/health, /api/v1/*)<br/>incl. /admin/sync/*,<br/>/admin/semantic/*,<br/>/admin/hybrid/*,<br/>/patients/*, /matches/*"]
     end
 
-    PG[("PostgreSQL 16 (source of truth)<br/>trials, trial_locations, trial_sources,<br/>trial_status_history, trial_change_history,<br/>trial_site_verification, registry_sources,<br/>registry_sync_runs, registry_sync_errors,<br/>trial_index_records, semantic_index_runs")]
+    PG[("PostgreSQL 16 (source of truth)<br/>trials, trial_locations, trial_sources,<br/>trial_status_history, trial_change_history,<br/>trial_site_verification, registry_sources,<br/>registry_sync_runs, registry_sync_errors,<br/>trial_index_records, semantic_index_runs,<br/>patient_profiles, patient_medical_facts,<br/>trial_eligibility_criteria, eligibility_evaluations,<br/>eligibility_criterion_results, eligibility_evidence")]
     Chroma[("ChromaDB<br/>(derived, rebuildable vector index)")]
     Keyword[("In-process BM25 index<br/>(derived, rebuildable)")]
 
     Web["apps/web<br/>(Next.js + TS + Tailwind - Planned)"]
-    AI["Future Phase:<br/>LLM Eligibility Assessment"]
+    AI["Optional LLM provider<br/>(openai-compatible)"]
 
     CTG --> Connectors
     CTRI -. "Awaiting authorised access" .-> Connectors
@@ -57,7 +62,18 @@ flowchart LR
     Hybrid --> Repos
     SyncSvc -. "on_trial_changed (optional)" .-> Index
     Web -. "Planned" .-> Routes
-    Hybrid -. "Fused hybrid ranking" .-> AI
+    Routes --> PatientSvc
+    Routes --> Match
+    Routes --> CriteriaSvc
+    PatientSvc --> Repos
+    Match --> Hybrid
+    Match --> CriteriaSvc
+    Match --> Eval
+    Match --> Repos
+    CriteriaSvc -. "optional, disabled by default" .-> LLM
+    CriteriaSvc --> Repos
+    LLM -. "structured interpretation only" .-> AI
+    Eval --> Repos
 ```
 
 ## Synchronization Architecture (Phase 02)
@@ -359,6 +375,150 @@ A failure in one channel never makes the whole search unavailable:
   configuration, failed components, and any notes (e.g. retrieved trials that no
   longer exist in PostgreSQL).
 
+## Patient Eligibility Intelligence (Phase 05)
+
+Phase 05 is a **criterion-level, explainable comparison engine**. It compares a
+**structured patient profile** against the **published inclusion/exclusion
+criteria** of relevant trials and returns three-state outcomes. Trial discovery
+reuses the Phase 04 hybrid engine as the *first stage* so not every stored trial
+is evaluated on every request.
+
+> **Information support only.** The engine does **not** diagnose, does **not**
+> decide clinical eligibility, and does **not** compute an eligibility
+> probability. It never labels a patient *eligible* / *ineligible*. Every result
+> is a *potential match based only on the information provided* and must be
+> confirmed by authorised clinical investigators. Development, tests and fixtures
+> use **synthetic profiles only**.
+
+### Matching pipeline
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant API as POST /api/v1/patients/{id}/match
+    participant Match as Eligibility Matching Service
+    participant Hybrid as Hybrid Search Service (Phase 04)
+    participant Criteria as Criteria Extractor
+    participant Eval as Evaluation Engine
+    participant DB as PostgreSQL
+
+    Client->>API: query + filters (optional)
+    API->>Match: match(patient_id, query, limit, filters)
+    Match->>DB: load patient profile + facts (authoritative)
+    Match->>Hybrid: search(query/filters) — relevant-trial discovery
+    Hybrid-->>Match: ranked candidate trials (NOT every trial)
+    loop each candidate trial
+        Match->>Criteria: extract(trial) (cache/refresh)
+        Criteria-->>Match: structured criteria (original text retained)
+        Match->>Eval: evaluate(criterion, patient_context)
+        Eval-->>Match: MATCH / DOES_NOT_MATCH / UNKNOWN + evidence
+    end
+    Match->>DB: persist evaluation + criterion results + evidence (versioned)
+    Match-->>API: explainable matches + missing information
+    API-->>Client: results + match_notice (no eligibility label/probability)
+```
+
+### Patient profile model
+
+The profile is deliberately **sparse and provenance-first**; every medical fact
+carries an explicit source and the time it was recorded, and **missing means
+unknown, never absent**.
+
+| Field (profile) | Notes |
+| --- | --- |
+| `age_years` / `date_of_birth` | Either may be supplied; age is derived when only DOB is present |
+| `sex` | Stored, but only used where a criterion explicitly requires it |
+| `country` / `city` / `region` | Geographic location for geographic criteria/filters |
+| `source` | `SYNTHETIC` by default; profiles are synthetic during development |
+| `profile_version` | Incremented on change; evaluations record the version used |
+
+| Field (`patient_medical_facts`) | Notes |
+| --- | --- |
+| `fact_type` | CONDITION · SYMPTOM · TREATMENT · MEDICATION · MEDICAL_HISTORY · LABORATORY · PROCEDURE |
+| `code` / `display` | Normalised code and as-recorded display text |
+| `status` | ACTIVE · HISTORICAL · RESOLVED · UNKNOWN |
+| `value_numeric` / `value_text` / `unit` / `unit_normalized` | Measurement value + unit |
+| `onset_date` / `duration_days` / `measured_at` | Temporal context |
+| `source` (required) / `source_detail` | Provenance |
+| `confidence` | CERTAIN · PROBABLE · UNCERTAIN · UNKNOWN |
+| `recorded_at` / `fact_hash` | When recorded and a per-profile content hash for de-duplication |
+
+### Eligibility criteria extraction
+
+`app/services/criteria_extraction.py` converts registry free-text into structured
+criteria deterministically. Each `ExtractedCriterion` retains the **original
+text** and records: `criterion_id`, `classification`, `category`, `operator`,
+`value_min`/`value_max`/`value_text`, `unit`, `entities`, `temporal_condition`,
+`confidence`, `extraction_method`, `requires_review`, `evidence_ref`, and the
+`extraction_version`. Criteria the rules cannot confidently structure are
+**preserved and marked `requires_review`** (evaluating to `UNKNOWN`) rather than
+force-fit. Registry-published structured age/sex fields are captured as
+`INC-AGE-REG` / `INC-SEX-REG`.
+
+### Three-state evaluation
+
+`app/services/eligibility_evaluator.py` is the single deterministic evaluation
+point. `build_patient_context` assembles the patient facts once; `evaluate_criterion`
+dispatches per category and always returns one of:
+
+- `MATCH` — available, sufficiently reliable information satisfies the criterion.
+- `DOES_NOT_MATCH` — available, sufficiently reliable information contradicts it.
+- `UNKNOWN` — information is missing, ambiguous, outdated, or insufficient.
+
+Safety invariants (fail-closed):
+
+1. `UNKNOWN` is **never** coerced into a match.
+2. Incompatible/unrecognised units yield `UNKNOWN` — values are only compared after
+   unit normalisation/validation (`app/services/units.py`).
+3. A diagnosis is **never** inferred from symptoms or labs; medications/diagnoses
+   are **never** assumed from incomplete information.
+4. Only facts with sufficient reliability (`CERTAIN`/`PROBABLE`) and non-outdated
+   measurements participate; otherwise the outcome is `UNKNOWN`.
+5. Exclusion criteria use **inverted polarity**: a satisfied exclusion predicate is
+   a `DOES_NOT_MATCH`.
+
+### Optional AI interpretation layer
+
+For criteria the deterministic rules cannot confidently structure, an **optional**
+LLM layer (`app/services/eligibility_llm.py`) may propose a structured
+interpretation. It is **disabled by default** and fully configurable
+(`ELIGIBILITY_LLM_ENABLED`, `ELIGIBILITY_LLM_PROVIDER`, model/key/base-url/timeout).
+Control and safety properties:
+
+- Output is validated with **Pydantic** (`LLMCriterionInterpretation`,
+  `extra="forbid"`); malformed or unsupported responses raise `LLMResponseError`
+  and are **rejected** (never applied).
+- The schema contains **no patient-fact fields**, so the model cannot assert or
+  invent patient facts; it only labels a criterion's structure.
+- The model receives the original criterion plus only the **minimum** required
+  context and is required to identify evidence and missing information.
+- The original criterion is always retained for auditing.
+- The LLM **never declares clinical eligibility**; it only proposes a structure
+  that the deterministic evaluator then applies. Uncertain criteria remain
+  `UNKNOWN` / require human review.
+
+### Explainability & evidence
+
+Every evaluation persists:
+
+- `eligibility_evaluations` — trial + patient references, retrieval context,
+  `evaluation_version`, `patient_profile_version`, inclusion/exclusion totals,
+  outcome counts, summary, `evaluated_at`.
+- `eligibility_criterion_results` — one row per criterion (classification,
+  category, **original text**, outcome, method, explanation, comparison).
+- `eligibility_evidence` — the supporting patient facts and/or missing-information
+  records, with source and recorded time.
+
+Re-running a match after the profile changes creates a **new evaluation**; the
+prior rows are retained, so history is preserved and auditable.
+
+### Clinical safety wording
+
+Summaries use non-committal phrasing — *"Potential match based on the information
+provided."*, *"Additional information is required."*, *"One or more criteria appear
+inconsistent with the provided information."* No percentage is presented as a
+probability of eligibility, and no eligible/ineligible label is produced.
+
 ## Data Model Summary
 
 ```mermaid
@@ -373,6 +533,15 @@ erDiagram
     TRIAL_LOCATIONS ||--o{ TRIAL_SITE_VERIFICATION : "site"
     TRIALS ||--o{ TRIAL_INDEX_RECORDS : "indexed as"
     SEMANTIC_INDEX_RUNS ||--o{ TRIAL_INDEX_RECORDS : "audits"
+
+    PATIENT_PROFILES ||--o{ PATIENT_MEDICAL_FACTS : "records"
+    PATIENT_PROFILES ||--o{ ELIGIBILITY_EVALUATIONS : "evaluated via"
+    TRIALS ||--o{ TRIAL_ELIGIBILITY_CRITERIA : "parsed into"
+    TRIALS ||--o{ ELIGIBILITY_EVALUATIONS : "evaluated against"
+    TRIAL_ELIGIBILITY_CRITERIA ||--o{ ELIGIBILITY_CRITERION_RESULTS : "instantiated as"
+    ELIGIBILITY_EVALUATIONS ||--o{ ELIGIBILITY_CRITERION_RESULTS : "contains"
+    ELIGIBILITY_CRITERION_RESULTS ||--o{ ELIGIBILITY_EVIDENCE : "supported by"
+    PATIENT_MEDICAL_FACTS ||--o{ ELIGIBILITY_EVIDENCE : "cited as"
 
     TRIALS {
         string id PK
@@ -465,6 +634,94 @@ erDiagram
         datetime started_at
         datetime completed_at
     }
+    PATIENT_PROFILES {
+        string id PK
+        string external_ref
+        string display_label
+        int age_years
+        date date_of_birth
+        string sex
+        string country
+        string city
+        string source
+        int profile_version
+        datetime created_at
+        datetime updated_at
+    }
+    PATIENT_MEDICAL_FACTS {
+        string id PK
+        string patient_profile_id FK
+        string fact_type
+        string code
+        string status
+        float value_numeric
+        string value_text
+        string unit
+        string unit_normalized
+        datetime measured_at
+        string source
+        string confidence
+        datetime recorded_at
+        string fact_hash UK
+    }
+    TRIAL_ELIGIBILITY_CRITERIA {
+        string id PK
+        string trial_id FK
+        string registry_source
+        string registry_id
+        string criterion_id
+        string classification
+        string category
+        text original_text
+        string operator
+        float value_min
+        float value_max
+        string unit
+        float confidence
+        string extraction_method
+        bool requires_review
+        string extraction_version
+        datetime extracted_at
+    }
+    ELIGIBILITY_EVALUATIONS {
+        string id PK
+        string patient_profile_id FK
+        string trial_id FK
+        string registry_id
+        string evaluation_version
+        int patient_profile_version
+        int total_inclusion
+        int total_exclusion
+        int match_count
+        int does_not_match_count
+        int unknown_count
+        string status
+        text summary_message
+        datetime evaluated_at
+    }
+    ELIGIBILITY_CRITERION_RESULTS {
+        string id PK
+        string evaluation_id FK
+        string trial_eligibility_criterion_id FK
+        string criterion_id
+        string classification
+        string category
+        text original_text
+        string outcome
+        string method
+        text explanation
+        jsonb comparison
+        datetime evaluated_at
+    }
+    ELIGIBILITY_EVIDENCE {
+        string id PK
+        string criterion_result_id FK
+        string patient_medical_fact_id FK
+        string evidence_type
+        text description
+        string source
+        datetime recorded_at
+    }
 ```
 
 ### Multi-registry provenance (no accidental merging)
@@ -528,3 +785,25 @@ external worker is required.
     `partial` and reports the failed component rather than failing the whole
     search, and a filter unsupported by one retrieval backend never silently
     discards a potentially relevant record.
+13. **Missing information is never a match:** a criterion with missing, ambiguous,
+    outdated, or insufficient patient information evaluates to `UNKNOWN` — never
+    `MATCH`. Omitted patient fields mean *unknown*, never *absent*, and the engine
+    never assumes a patient lacks a condition that was not recorded.
+14. **Evidence and provenance are mandatory:** every stored criterion keeps its
+    **original registry text**; every evaluation stores criterion-level results
+    with the supporting patient evidence (source + recorded time). Nothing is
+    inferred without a citable fact.
+15. **No unit mixing:** numeric comparisons require compatible, normalised units.
+    Incompatible or unrecognised units produce `UNKNOWN`, never a coerced guess.
+16. **No medical inference:** a diagnosis is never derived from symptoms or
+    laboratory results, and medications/diagnoses are never assumed from partial
+    data.
+17. **The LLM cannot decide and cannot fabricate:** the optional LLM layer is
+    disabled by default, returns Pydantic-validated structured output (no
+    patient-fact fields), rejects malformed responses, and only proposes a
+    criterion *interpretation*. It never declares clinical eligibility, and the
+    deterministic evaluator remains authoritative.
+18. **No eligibility verdict or probability:** results are *potential matches
+    based on the information provided*. TrialBridge never labels a patient
+    eligible/ineligible and never presents a likelihood of eligibility; final
+    determination rests with authorised clinical investigators.

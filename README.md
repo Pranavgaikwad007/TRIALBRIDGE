@@ -6,6 +6,9 @@ TrialBridge helps patients discover relevant clinical trials across Indian and i
 
 > **Safety Notice (Phase 01):** TrialBridge uses **public clinical trial metadata only**. It does **not** collect patient medical information, does **not** fabricate clinical trial records or recruitment statuses, and explicitly marks hospital-level participant availability as `UNVERIFIED` unless confirmed through an authorised source.
 
+> **Safety Notice (Phase 05):** TrialBridge can compare a **structured patient profile** against published trial criteria and return **explainable, criterion-level potential matches**. It is a **discovery and information-support platform**, **not** a medical diagnosis tool, **not** a clinical eligibility authority, and **not** a medical device. It never labels a patient *eligible* or *ineligible*, never computes a probability of eligibility, and every result must be confirmed by authorised clinical investigators. Development, tests, and fixtures use **synthetic profiles only** — no real patient information. See [Privacy, security & clinical safety](#privacy-security--clinical-safety-phase-05).
+
+
 ---
 
 ## Problem Statement
@@ -26,7 +29,7 @@ TrialBridge addresses this starting with a reliable, auditable, multi-registry i
 | --- | --- |
 | **Backend** | Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy 2.0, Alembic, HTTPX |
 | **Database** | PostgreSQL 16 (with JSONB); SQLite compatibility for local tests |
-| **Retrieval & AI (Phase 03 + 04)** | Hybrid retrieval: dependency-free Okapi BM25 keyword search + Sentence Transformers / ChromaDB semantic search, fused with Reciprocal Rank Fusion and configurable relevance signals. LLM eligibility assessment is planned |
+| **Retrieval & AI (Phase 03 + 04 + 05)** | Hybrid retrieval: dependency-free Okapi BM25 keyword search + Sentence Transformers / ChromaDB semantic search, fused with Reciprocal Rank Fusion and configurable relevance signals. Phase 05 adds a deterministic, explainable patient-vs-criteria eligibility engine with an **optional, disabled-by-default** LLM interpretation layer (structured outputs validated with Pydantic) |
 | **Frontend (Prepared)** | Next.js, TypeScript, Tailwind CSS (`apps/web/ARCHITECTURE.md`) |
 | **Infrastructure** | Docker, Docker Compose, Git & GitHub, environment-based configuration |
 
@@ -89,11 +92,11 @@ flowchart LR
 TRIALBRIDGE/
 ├── apps/
 │   ├── api/
-│   │   ├── alembic/              # Migrations (0001_initial_schema, 0002_sync_intelligence, 0003_semantic_index)
+│   │   ├── alembic/              # Migrations (0001_initial_schema, 0002_sync_intelligence, 0003_semantic_index, 0004_patient_eligibility)
 │   │   ├── app/
 │   │   │   ├── api/v1/           # FastAPI routes (health, trials, registries, search,
-│   │   │   │                     #   admin, admin/semantic, admin/hybrid)
-│   │   │   ├── core/             # Settings, DB engine/session, logging, admin security
+│   │   │   │                     #   admin, admin/semantic, admin/hybrid, patients, matches)
+│   │   │   ├── core/             # Settings, DB engine/session, logging, admin & patient-data security
 │   │   │   ├── integrations/
 │   │   │   │   ├── registries/   # Adapter contract, factory, ClinicalTrials.gov, CTRI, WHO ICTRP
 │   │   │   │   ├── bm25/         # BM25 contract, tokenizer, in-process Okapi BM25 index
@@ -103,7 +106,9 @@ TRIALBRIDGE/
 │   │   │   ├── schemas/          # Pydantic request/response & normalized schemas
 │   │   │   ├── services/         # Normalizer, eligibility parser, change detection, freshness,
 │   │   │   │                     #   ingestion, sync & scheduler, embedding, trial documents,
-│   │   │   │                     #   semantic index & semantic search, BM25 index & hybrid search
+│   │   │   │                     #   semantic index & semantic search, BM25 index & hybrid search,
+│   │   │   │                     #   patient profiles, criteria extraction, eligibility evaluator,
+│   │   │   │                     #   optional LLM interpretation, eligibility matching
 │   │   │   └── main.py           # FastAPI application entrypoint (starts scheduler)
 │   │   ├── tests/                # Pytest suite with mocked HTTP transport & fixtures
 │   │   ├── alembic.ini
@@ -221,6 +226,21 @@ See [`.env.example`](.env.example) for the complete list:
 | `HYBRID_SIGNAL_RECRUITMENT_STATUS_WEIGHT` | `0.0` | Registry-status signal (**off by default**; not a site-availability signal) |
 | `HYBRID_SIGNAL_GEOGRAPHY_WEIGHT` | `0.2` | Weight for geographic relevance |
 | `HYBRID_SIGNAL_FRESHNESS_WEIGHT` | `0.1` | Weight for registry data freshness |
+| `MATCHING_ENABLED` | `true` | Master switch for the patient-matching endpoints (`/api/v1/patients/*`, `/api/v1/matches/*`) |
+| `PATIENT_DATA_API_KEY` | *(required outside dev)* | Secret header value (`X-Patient-API-Key`) protecting patient-data endpoints. **Separate scope** from `ADMIN_API_KEY` (least privilege) |
+| `PATIENT_ALLOW_DEV_OPEN` | `false` | Allows unauthenticated patient-data access **only** when `APP_ENV=development`; fails closed otherwise |
+| `MATCHING_TRIAL_LIMIT` | `5` | Relevant trials (discovered via hybrid search) evaluated per match run |
+| `MATCHING_MAX_TRIAL_LIMIT` | `20` | Server-side cap on the per-request trial limit |
+| `ELIGIBILITY_EXTRACTION_ENABLED` | `true` | Master switch for structured eligibility-criteria extraction |
+| `ELIGIBILITY_MIN_CONFIDENCE` | `0.5` | Minimum rule-based confidence for a criterion to be treated as structured (below → `requires review` → `UNKNOWN`) |
+| `ELIGIBILITY_LLM_ENABLED` | `false` | Enables optional LLM-assisted criterion interpretation (off by default) |
+| `ELIGIBILITY_LLM_PROVIDER` | `none` | LLM provider (`none` · `openai_compatible`) |
+| `ELIGIBILITY_LLM_MODEL` | *(none)* | Model name for the LLM interpretation layer |
+| `ELIGIBILITY_LLM_API_KEY` | *(none)* | API key for the configured LLM provider (keep in the environment, never in code) |
+| `ELIGIBILITY_LLM_BASE_URL` | *(none)* | Base URL for an OpenAI-compatible endpoint |
+| `ELIGIBILITY_LLM_TIMEOUT_SECONDS` | `30.0` | Per-call timeout for the LLM interpretation layer |
+| `ELIGIBILITY_LLM_MAX_CRITERIA` | `20` | Hard cap on LLM interpretations per trial (prevents unbounded calls) |
+| `PATIENT_PROFILE_MAX_FACTS` | `500` | Maximum medical facts accepted on a single patient profile |
 | `CORS_ORIGINS` | `["http://localhost:3000",...]` | Allowed CORS origins (JSON array or comma-separated) |
 
 ---
@@ -687,6 +707,238 @@ curl -X POST http://localhost:8000/api/v1/admin/hybrid/reindex \
 
 ---
 
+## Patient Eligibility Intelligence (Phase 05)
+
+Phase 05 turns TrialBridge from a **trial discovery** platform into a **patient
+eligibility intelligence** platform: it compares a structured patient profile
+against the published inclusion/exclusion criteria of relevant trials and returns
+**explainable, criterion-by-criterion potential matches**. See
+[docs/architecture.md](docs/architecture.md#patient-eligibility-intelligence-phase-05)
+for the pipeline diagrams.
+
+> **Information support only.** Phase 05 is **not** a diagnosis, **not** a
+> clinical eligibility decision, and **not** a medical device. It never labels a
+> patient *eligible* or *ineligible* and never computes a probability of
+> eligibility. Every result must be confirmed by authorised clinical
+> investigators. Development, tests and fixtures use **synthetic profiles only**.
+
+### Patient profile structure
+
+A profile (`patient_profiles`) is intentionally **sparse and provenance-first**.
+It holds optional demographic anchors (age or date of birth, sex only where a
+criterion requires it, geographic location) and a list of
+`patient_medical_facts`, each of which is one of: medical condition, symptom,
+prior treatment, current medication, medical history, laboratory measurement, or
+procedure. Every fact carries:
+
+- **`source`** (required) — where the fact came from (`PATIENT_REPORTED`,
+  `CLINICIAN_RECORDED`, `LAB_SYSTEM`, `SYNTHETIC`, …) and optional `source_detail`.
+- **`recorded_at`** and optional **`measured_at` / `onset_date` / `duration_days`** —
+  when the fact was recorded and, for labs, when it was measured.
+- **`status`** (`ACTIVE` / `HISTORICAL` / `RESOLVED` / `UNKNOWN`) and
+  **`confidence`** (`CERTAIN` / `PROBABLE` / `UNCERTAIN` / `UNKNOWN`).
+- Numeric or text value plus **unit** (normalised on write).
+
+Design guarantees:
+
+- **Missing information is a first-class state.** An omitted field means *unknown*,
+  **never** *absent*. The engine does not assume a patient lacks a condition
+  because it was not recorded.
+- Facts are **de-duplicated** by a content hash per profile (`fact_hash`), so the
+  same fact can be re-submitted without duplicating it.
+- Frozen, verifiable identifiers and timestamps (`created_at` / `updated_at`,
+  `profile_version`) support evaluation history.
+
+### Eligibility criteria extraction
+
+The registry's free-text inclusion/exclusion blocks are processed by a
+**deterministic, rule-based extractor** (`app/services/criteria_extraction.py`)
+into structured criteria (`trial_eligibility_criteria`). Each stored criterion
+keeps:
+
+- the **original registry text** (never discarded/overwritten),
+- a normalised description, `category` (AGE, SEX, LABORATORY, CONDITION, …),
+- `classification` (INCLUSION / EXCLUSION), `operator` (BETWEEN, `>`, `<`, …),
+- `value_min` / `value_max` / `value_text` and `unit`,
+- `entities`, `temporal_condition`, `confidence`, `extraction_method`,
+- `requires_review` and an `evidence_ref`, plus an `extraction_version`.
+
+If extraction is **uncertain**, the criterion is preserved verbatim and marked
+`requires_review` rather than being forced into an incorrect structure. Structured
+age/sex fields published directly by the registry are also captured
+(`INC-AGE-REG` / `INC-SEX-REG`).
+
+### Three-state evaluation (MATCH / DOES_NOT_MATCH / UNKNOWN)
+
+The evaluation engine (`app/services/eligibility_evaluator.py`) compares patient
+facts against individual criteria and returns exactly one of three outcomes:
+
+| Outcome | Meaning |
+| --- | --- |
+| `MATCH` | Available, **sufficiently reliable** information *satisfies* the criterion |
+| `DOES_NOT_MATCH` | Available, **sufficiently reliable** information *contradicts* the criterion |
+| `UNKNOWN` | Information is **missing, ambiguous, outdated or insufficient** |
+
+`UNKNOWN` is a deliberately safe outcome and is **never** treated as a match.
+Deterministic evaluation covers age ranges, numeric laboratory thresholds (with
+unit normalisation/validation), simple date ranges, explicit diagnosis
+requirements, and clearly structured treatment-history requirements.
+
+Safety rules enforced by the engine:
+
+- **Incompatible units are never compared** (an unrecognised or mismatched unit
+  yields `UNKNOWN`, not a guess).
+- A diagnosis is **never** inferred from symptoms or laboratory results, and a
+  medication/diagnosis is **never** assumed from incomplete information.
+- Outdated measurements (beyond `DEFAULT_LAB_VALIDITY_DAYS`) and low-reliability
+  facts degrade to `UNKNOWN`.
+- Exclusion criteria are evaluated with **inverted polarity** (a satisfied
+  exclusion predicate is a `DOES_NOT_MATCH`).
+
+### AI-assisted criteria interpretation (optional)
+
+Complex natural-language criteria that the rules cannot reliably structure may be
+interpreted by an **optional LLM layer** (`app/services/eligibility_llm.py`),
+**disabled by default** (`ELIGIBILITY_LLM_ENABLED=false`). When enabled:
+
+- The provider is configurable (`ELIGIBILITY_LLM_PROVIDER`), and the original
+  criterion is always retained for auditing.
+- Responses are **structured outputs validated with Pydantic**
+  (`LLMCriterionInterpretation`, `extra="forbid"`): malformed or
+  unsupported responses are **rejected**, and there is no schema field that lets
+  the model assert patient facts — the model **cannot invent patient facts**.
+- The model is asked to cite evidence for its interpretation and to identify
+  missing information, and it is given only the **minimum required** context.
+- The LLM only proposes a *structured interpretation* of a criterion; it **never
+  declares final clinical eligibility**. Deterministic evaluation remains
+  authoritative, and criteria that stay uncertain remain `UNKNOWN` / require
+  human review.
+
+### Explainable matching results
+
+For each patient/trial pair the matching service
+(`app/services/eligibility_matching_service.py`) records an `eligibility_evaluations`
+row plus one `eligibility_criterion_results` row per criterion and
+`eligibility_evidence` rows for the supporting facts. A result contains:
+
+- trial identifier + title, total inclusion/exclusion counts,
+- the **MATCH / DOES_NOT_MATCH / UNKNOWN** counts,
+- the criterion-by-criterion evaluation, each with the **original registry
+  criterion**, explanation, comparison, method and supporting patient evidence,
+- a transparent summary and an evaluation timestamp.
+
+Wording follows a safe, non-committal vocabulary:
+
+- "Potential match based on the information provided."
+- "Additional information is required."
+- "One or more criteria appear inconsistent with the provided information."
+
+### Matching workflow
+
+1. A synthetic/authorised patient profile is stored (`POST /api/v1/patients`).
+2. `POST /api/v1/patients/{patient_id}/match` runs **relevant-trial discovery
+   first** via the Phase 04 hybrid search engine (not every stored trial),
+   honouring the request's optional query and filters.
+3. Trials' criteria are extracted and evaluated; criterion-level outcomes and
+   evidence are recorded.
+4. Evidence-based explanations and the missing-information list are returned.
+5. Re-running the match after the profile changes creates a **new evaluation
+   version**, while history is preserved (`GET /api/v1/patients/{patient_id}/matches`).
+
+### API usage examples
+
+```bash
+# 1) Create a synthetic patient profile (patient-data key required)
+curl -X POST http://localhost:8000/api/v1/patients \
+  -H "Content-Type: application/json" \
+  -H "X-Patient-API-Key: <your-patient-data-key>" \
+  -d '{
+    "display_label": "Synthetic demo profile",
+    "age_years": 54,
+    "sex": "FEMALE",
+    "country": "India",
+    "city": "Mumbai",
+    "facts": [
+      {"fact_type": "CONDITION", "code": "type 2 diabetes mellitus",
+       "status": "ACTIVE", "confidence": "CERTAIN", "source": "SYNTHETIC"},
+      {"fact_type": "LABORATORY", "code": "hba1c", "value_numeric": 7.4, "unit": "%",
+       "status": "ACTIVE", "confidence": "CERTAIN", "source": "SYNTHETIC",
+       "measured_at": "2026-12-01T00:00:00Z"}
+    ]
+  }'
+
+# 2) Run a match (relevant-trial discovery + criterion-level evaluation)
+curl -X POST http://localhost:8000/api/v1/patients/<patient_id>/match \
+  -H "Content-Type: application/json" \
+  -H "X-Patient-API-Key: <your-patient-data-key>" \
+  -d '{"query": "type 2 diabetes", "condition": "diabetes", "recruitment_status": "RECRUITING"}'
+
+# 3) Read evaluation history and a single evaluation
+curl "http://localhost:8000/api/v1/patients/<patient_id>/matches" \
+  -H "X-Patient-API-Key: <your-patient-data-key>"
+curl "http://localhost:8000/api/v1/matches/<evaluation_id>" \
+  -H "X-Patient-API-Key: <your-patient-data-key>"
+```
+
+```jsonc
+{
+  "evaluation_id": "…",
+  "patient_profile_id": "…",
+  "trial_id": "…",
+  "registry_id": "NCT…",
+  "trial_title": "…",
+  "total_inclusion": 6,
+  "total_exclusion": 4,
+  "match_count": 3,
+  "does_not_match_count": 1,
+  "unknown_count": 6,
+  "summary_message": "Potential match based on the information provided. Additional information is required.",
+  "criterion_results": [
+    {
+      "criterion_id": "INC-1",
+      "classification": "INCLUSION",
+      "category": "AGE",
+      "original_text": "Participants must be between 18 and 65 years of age.",
+      "outcome": "MATCH",
+      "method": "DETERMINISTIC",
+      "explanation": "Patient age 54 years satisfies the required age 18-65 years.",
+      "evidence": [{"evidence_type": "PATIENT_FACT", "description": "Patient age 54 years (from profile)."}]
+    }
+  ],
+  "missing_information": [{"criterion_id": "INC-4", "category": "LABORATORY", "description": "…"}],
+  "evaluated_at": "2026-12-23T12:00:00Z",
+  "match_notice": "This is an information-support result … NOT a clinical eligibility determination …"
+}
+```
+
+### Privacy, security & clinical safety (Phase 05)
+
+- **Synthetic data by default.** Development, tests, and fixtures use synthetic
+  profiles only; no real patient information is used or required.
+- **Least-privilege patient data access.** Patient endpoints require a
+  **dedicated key** (`X-Patient-API-Key`, `PATIENT_DATA_API_KEY`) that is
+  separate from the administrative key (`X-Admin-API-Key`). Keys are compared in
+  constant time and the checks **fail closed** (HTTP 503) when unconfigured
+  outside development.
+- **No medical data in logs/errors.** Validation and error handling avoid echoing
+  patient values; the endpoints validate all incoming data with Pydantic.
+- **No unnecessary identifiers.** Profiles avoid storing direct personal
+  identifiers; only the minimum needed for matching is kept.
+- **Secrets stay in the environment** (see [`.env.example`](.env.example)); never
+  commit real keys.
+- **Not production-ready as-is.** The current API-key scheme is a **development
+  scaffold**, not a production identity provider. Real deployments that process
+  protected health information require an actual compliance assessment, a lawful
+  basis/consent model, a data-retention policy, audit logging, and proper
+  authentication/authorisation (e.g. OAuth2 + per-subject scoping) before use.
+  TrialBridge makes **no regulatory-compliance claim**.
+- **Clinical safety limits.** Results are **potential matches** based only on the
+  information provided; unknowns are reported explicitly; no eligibility
+  probability is computed and no eligible/ineligible label is produced. Final
+  eligibility is always determined by authorised clinical investigators.
+
+---
+
 ## Available API Endpoints
 
 | Method | Endpoint | Auth | Description |
@@ -708,6 +960,13 @@ curl -X POST http://localhost:8000/api/v1/admin/hybrid/reindex \
 | `GET` | `/api/v1/admin/hybrid/status` | `X-Admin-API-Key` | Hybrid index health (keyword + semantic) and effective ranking configuration |
 | `GET` | `/api/v1/admin/hybrid/diagnostics` | `X-Admin-API-Key` | Per-request hybrid retrieval breakdown (counts, duplicates, latency, failed components) |
 | `POST` | `/api/v1/admin/hybrid/reindex` | `X-Admin-API-Key` | (Re-)build the BM25 keyword index from stored trials |
+| `POST` | `/api/v1/patients` | `X-Patient-API-Key` | Create a patient profile (synthetic/authorised) with provenance-tagged facts |
+| `GET` | `/api/v1/patients/{patient_id}` | `X-Patient-API-Key` | Retrieve a patient profile (returns `404` if unknown) |
+| `POST` | `/api/v1/patients/{patient_id}/match` | `X-Patient-API-Key` | Discover relevant trials via hybrid search and evaluate criteria → explainable potential matches |
+| `GET` | `/api/v1/patients/{patient_id}/matches` | `X-Patient-API-Key` | Paginated evaluation history for a patient profile |
+| `GET` | `/api/v1/matches/{evaluation_id}` | `X-Patient-API-Key` | Full criterion-by-criterion evaluation with evidence and missing information |
+| `GET` | `/api/v1/trials/{registry_id}/eligibility-criteria` | Public | Structured (extracted) eligibility criteria for a trial (original text always retained) |
+| `POST` | `/api/v1/trials/{registry_id}/eligibility-criteria/extract` | `X-Admin-API-Key` | Extract/re-extract structured criteria for a trial (optional LLM interpretation via request body) |
 
 ---
 
@@ -747,7 +1006,7 @@ ruff check app tests
 ruff format --check app tests
 ```
 
-All automated tests use mocked HTTP transports and isolated SQLite databases — they do **not** depend on live ClinicalTrials.gov availability. Semantic tests **inject a mocked/deterministic embedding model and an in-process vector store**, so CI never downloads a real model or requires ChromaDB. Hybrid-search tests **stub the keyword and semantic retrieval components** so RRF fusion, weighting, deduplication and graceful degradation are deterministic and offline (the BM25 index itself is dependency-free).
+All automated tests use mocked HTTP transports and isolated SQLite databases — they do **not** depend on live ClinicalTrials.gov availability. Semantic tests **inject a mocked/deterministic embedding model and an in-process vector store**, so CI never downloads a real model or requires ChromaDB. Hybrid-search tests **stub the keyword and semantic retrieval components** so RRF fusion, weighting, deduplication and graceful degradation are deterministic and offline (the BM25 index itself is dependency-free). Phase 05 tests use **synthetic fixtures only** and cover profile validation, missing/unknown information, age-range and numeric-threshold evaluation, unit conversion, inclusion/exclusion polarity, all three outcome states, ambiguous/unsupported criteria, invalid LLM responses, evaluation history, and patient-data authorization/access control — including an explicit assertion that missing information is **never** converted into a positive match.
 
 ---
 
@@ -797,12 +1056,22 @@ All automated tests use mocked HTTP transports and isolated SQLite databases —
 - [x] Graceful degradation and per-request diagnostics (partial results, component counts, duplicates, latency, failed components)
 - [x] Automated tests for BM25 indexing, RRF fusion, weighting, dedup, filters, missing records, single-channel failure, empty/invalid queries, and explanations
 
+### Completed (Phase 05)
+- [x] Provenance-first patient profile model (source, recording time, status, confidence, units) with missing/unknown as first-class states and per-profile fact de-duplication
+- [x] Deterministic structured eligibility-criteria extraction preserving original registry text (`requires_review` instead of force-fitting)
+- [x] Three-state criterion-level evaluation engine (MATCH / DOES_NOT_MATCH / UNKNOWN) with unit normalisation/validation and fail-closed safety rules
+- [x] Optional, disabled-by-default LLM interpretation layer with Pydantic-validated structured outputs (cannot invent patient facts; never declares eligibility)
+- [x] Explainable matching service: relevant-trial discovery via hybrid search, criterion-by-criterion results, supporting evidence, missing-information detection, evaluation versioning & history
+- [x] Schema + migration `0004_patient_eligibility` (`patient_profiles`, `patient_medical_facts`, `trial_eligibility_criteria`, `eligibility_evaluations`, `eligibility_criterion_results`, `eligibility_evidence`)
+- [x] Patient (`X-Patient-API-Key`) and trial-criteria endpoints with least-privilege scoping, fail-closed auth and validation
+- [x] Synthetic-fixture test suite covering validation, all three outcomes, unit conversion, inclusion/exclusion, ambiguous criteria, invalid LLM responses, history and access control
+
 ### Planned Next Phases
-- [ ] LLM-assisted eligibility comparison with citations and missing-information detection
-- [ ] Patient-facing Next.js + TypeScript + Tailwind CSS UI in `apps/web`
+- [ ] Patient-facing Next.js + TypeScript + Tailwind CSS UI in `apps/web` (Phase 06)
 - [ ] Authorised CTRI structured-data integration (via ICMR-NIMS or WHO ICTRP dataset)
 - [ ] Authorised hospital-level availability verification workflow
 - [ ] Shared/persistent keyword index for multi-worker deployments
+- [ ] Production identity provider (OAuth2 + per-subject scoping) and audit logging for patient data
 
 ---
 

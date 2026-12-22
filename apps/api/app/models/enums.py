@@ -154,3 +154,148 @@ class IndexRunStatus(StrEnum):
     COMPLETED = "COMPLETED"
     COMPLETED_WITH_ERRORS = "COMPLETED_WITH_ERRORS"
     FAILED = "FAILED"
+
+
+# ---------------------------------------------------------------------------
+# Phase 05: Patient eligibility intelligence
+# ---------------------------------------------------------------------------
+# NONE of these enumerations express a clinical judgement. They describe the
+# *information* a patient profile contains, how a registry criterion was
+# interpreted, and how the provided information compares to that criterion.
+# Final eligibility is always determined by authorised clinical investigators.
+
+
+class PatientFactType(StrEnum):
+    """Category of a single recorded patient fact."""
+
+    DEMOGRAPHIC = "DEMOGRAPHIC"
+    CONDITION = "CONDITION"
+    MEDICATION = "MEDICATION"
+    TREATMENT = "TREATMENT"
+    PROCEDURE = "PROCEDURE"
+    LABORATORY = "LABORATORY"
+    MEDICAL_HISTORY = "MEDICAL_HISTORY"
+    ALLERGY = "ALLERGY"
+    OTHER = "OTHER"
+
+
+class FactSource(StrEnum):
+    """Explicit provenance of a patient fact.
+
+    Every medical fact must record where it came from; TrialBridge never treats
+    an unstated assumption as a fact.
+    """
+
+    SYNTHETIC = "SYNTHETIC"
+    PATIENT_REPORTED = "PATIENT_REPORTED"
+    CAREGIVER_REPORTED = "CAREGIVER_REPORTED"
+    CLINICIAN_RECORD = "CLINICIAN_RECORD"
+    LABORATORY_RECORD = "LABORATORY_RECORD"
+    DISCHARGE_SUMMARY = "DISCHARGE_SUMMARY"
+    OTHER = "OTHER"
+
+
+class FactConfidence(StrEnum):
+    """How reliable a recorded patient fact is believed to be."""
+
+    CERTAIN = "CERTAIN"
+    PROBABLE = "PROBABLE"
+    UNCERTAIN = "UNCERTAIN"
+    UNKNOWN = "UNKNOWN"
+
+
+class FactStatus(StrEnum):
+    """Whether a fact is current, historical, or of unknown temporality."""
+
+    ACTIVE = "ACTIVE"
+    RESOLVED = "RESOLVED"
+    HISTORICAL = "HISTORICAL"
+    UNKNOWN = "UNKNOWN"
+
+
+class CriterionCategory(StrEnum):
+    """High-level category of an extracted eligibility criterion."""
+
+    AGE = "AGE"
+    SEX = "SEX"
+    CONDITION = "CONDITION"
+    MEDICATION = "MEDICATION"
+    TREATMENT_HISTORY = "TREATMENT_HISTORY"
+    LABORATORY = "LABORATORY"
+    PROCEDURE = "PROCEDURE"
+    TEMPORAL = "TEMPORAL"
+    GEOGRAPHY = "GEOGRAPHY"
+    OTHER = "OTHER"
+    UNPARSED = "UNPARSED"
+
+
+class CriterionClassification(StrEnum):
+    """Whether a criterion must be met (inclusion) or must not be met (exclusion)."""
+
+    INCLUSION = "INCLUSION"
+    EXCLUSION = "EXCLUSION"
+
+
+class CriterionOperator(StrEnum):
+    """Comparison operator implied by a structured criterion."""
+
+    GREATER_THAN = "GREATER_THAN"
+    GREATER_THAN_OR_EQUAL = "GREATER_THAN_OR_EQUAL"
+    LESS_THAN = "LESS_THAN"
+    LESS_THAN_OR_EQUAL = "LESS_THAN_OR_EQUAL"
+    EQUAL = "EQUAL"
+    NOT_EQUAL = "NOT_EQUAL"
+    BETWEEN = "BETWEEN"
+    PRESENT = "PRESENT"
+    ABSENT = "ABSENT"
+    UNKNOWN = "UNKNOWN"
+
+
+class ExtractionMethod(StrEnum):
+    """How a criterion was turned into a structured representation."""
+
+    RULE_BASED = "RULE_BASED"
+    LLM_ASSISTED = "LLM_ASSISTED"
+    MANUAL = "MANUAL"
+    UNPARSED = "UNPARSED"
+
+
+class EvaluationOutcome(StrEnum):
+    """Three-state comparison of provided patient information to one criterion.
+
+    - MATCH: available, sufficiently reliable information satisfies the criterion.
+    - DOES_NOT_MATCH: available, sufficiently reliable information contradicts it.
+    - UNKNOWN: information is missing, ambiguous, outdated, or insufficient.
+
+    UNKNOWN is never treated as a positive match.
+    """
+
+    MATCH = "MATCH"
+    DOES_NOT_MATCH = "DOES_NOT_MATCH"
+    UNKNOWN = "UNKNOWN"
+
+
+class EvaluationMethod(StrEnum):
+    """Engine that produced a criterion-level outcome."""
+
+    DETERMINISTIC = "DETERMINISTIC"
+    LLM_ASSISTED = "LLM_ASSISTED"
+    HUMAN_REVIEW_REQUIRED = "HUMAN_REVIEW_REQUIRED"
+    UNSUPPORTED = "UNSUPPORTED"
+
+
+class EvaluationStatus(StrEnum):
+    """Lifecycle status of one patient-to-trial evaluation."""
+
+    COMPLETED = "COMPLETED"
+    PARTIAL = "PARTIAL"
+    FAILED = "FAILED"
+
+
+class EvidenceType(StrEnum):
+    """Kind of evidence supporting a criterion-level outcome."""
+
+    PATIENT_FACT = "PATIENT_FACT"
+    CRITERION_TEXT = "CRITERION_TEXT"
+    MISSING_INFORMATION = "MISSING_INFORMATION"
+    UNSUPPORTED = "UNSUPPORTED"
