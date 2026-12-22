@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from app.api.v1.admin import router as admin_router
+from app.api.v1.admin_hybrid import router as admin_hybrid_router
 from app.api.v1.admin_semantic import router as admin_semantic_router
 from app.api.v1.registries import router as registries_router
 from app.api.v1.search import router as search_router
@@ -14,3 +15,4 @@ api_v1_router.include_router(registries_router)
 api_v1_router.include_router(search_router)
 api_v1_router.include_router(admin_router)
 api_v1_router.include_router(admin_semantic_router)
+api_v1_router.include_router(admin_hybrid_router)

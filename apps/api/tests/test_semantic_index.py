@@ -232,3 +232,22 @@ def test_sync_hook_is_disabled_by_default(db_session) -> None:
     )
     assert get_vector_store(settings).count() == 0
     assert SemanticIndexRepository(db_session).get_latest_run() is None
+
+
+def test_sync_hook_refreshes_keyword_index(db_session) -> None:
+    from app.integrations.bm25 import get_bm25_index
+
+    settings = _settings(sync_retry_attempts=0)
+    run = sync_service.run_registry_sync(
+        db_session,
+        "clinicaltrials_gov",
+        settings=settings,
+        connector=FakeClinicalTrialsConnector(),
+        max_studies=5,
+        max_pages=2,
+    )
+    assert run.status in ("COMPLETED", "COMPLETED_WITH_ERRORS")
+    # The keyword (BM25) index is refreshed for changed trials after every sync,
+    # independent of the semantic opt-in flag.
+    assert get_bm25_index(settings).count() > 0
+    assert get_vector_store(settings).count() == 0

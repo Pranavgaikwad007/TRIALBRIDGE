@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from app.core.config import Settings, get_settings
 from app.core.database import create_db_engine, get_db
+from app.integrations.bm25 import clear_bm25_index_cache
 from app.integrations.vector_store import clear_vector_store_cache
 from app.main import app
 from app.models import Base
@@ -18,14 +19,16 @@ from sqlalchemy.orm import Session, sessionmaker
 
 @pytest.fixture(autouse=True)
 def _clear_semantic_caches() -> Generator[None, None, None]:
-    """Isolate the process-level embedding model and vector store caches per test."""
+    """Isolate process-level embedding, vector store and keyword caches per test."""
     clear_embedding_model_cache()
     clear_vector_store_cache()
+    clear_bm25_index_cache()
     try:
         yield
     finally:
         clear_embedding_model_cache()
         clear_vector_store_cache()
+        clear_bm25_index_cache()
 
 
 @pytest.fixture()

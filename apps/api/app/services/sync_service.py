@@ -34,6 +34,7 @@ from app.schemas.sync import (
     SyncRunDetail,
     SyncStatusResponse,
 )
+from app.services.bm25_index_service import BM25IndexService
 from app.services.ingestion_service import IngestionService
 from app.services.semantic_index_service import SemanticIndexService
 
@@ -123,6 +124,36 @@ def index_trials_after_sync(
         return None
 
 
+def refresh_keyword_index_after_sync(
+    session: Session,
+    trials: list[Trial],
+    *,
+    settings: Settings | None = None,
+) -> int:
+    """Incrementally refresh the BM25 keyword index for just-changed trials.
+
+    The keyword index is derived and dependency-free (no embeddings, no model
+    download), so keeping it current after a sync is cheap. This is best-effort:
+    it never raises, so a keyword-index problem cannot abort or corrupt registry
+    ingestion. Trials that changed are upserted by stable document id, so the
+    index never accumulates duplicate or obsolete keyword documents.
+    """
+    if not trials:
+        return 0
+    settings = settings or get_settings()
+    if not settings.bm25_enabled:
+        return 0
+    try:
+        service = BM25IndexService.from_settings(session, settings)
+        return service.index_trials(trials)
+    except Exception:
+        logger.exception(
+            "BM25 keyword indexing after sync failed; registry data is unaffected. "
+            "Re-run indexing via the admin endpoint."
+        )
+        return 0
+
+
 def run_registry_sync(
     session: Session,
     registry_code: str,
@@ -172,7 +203,7 @@ def run_registry_sync(
         def _collect(trial: Trial) -> None:
             changed_trials.append(trial)
 
-        hook = _collect if settings.semantic_index_on_sync else None
+        hook = _collect
         for attempt in range(attempts + 1):
             changed_trials.clear()
             last_run = IngestionService(session, connector).sync(
@@ -196,6 +227,8 @@ def run_registry_sync(
                 )
                 sleep_fn(delay)
         assert last_run is not None
+        if changed_trials:
+            refresh_keyword_index_after_sync(session, list(changed_trials), settings=settings)
         if settings.semantic_index_on_sync and changed_trials:
             index_trials_after_sync(session, list(changed_trials), settings=settings)
         return last_run
@@ -320,6 +353,7 @@ __all__ = [
     "get_sync_status",
     "index_trials_after_sync",
     "notify_if_failed",
+    "refresh_keyword_index_after_sync",
     "run_registry_sync",
     "send_failure_alert",
 ]

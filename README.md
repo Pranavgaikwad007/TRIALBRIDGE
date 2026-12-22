@@ -26,7 +26,7 @@ TrialBridge addresses this starting with a reliable, auditable, multi-registry i
 | --- | --- |
 | **Backend** | Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy 2.0, Alembic, HTTPX |
 | **Database** | PostgreSQL 16 (with JSONB); SQLite compatibility for local tests |
-| **Retrieval & AI (Phase 03)** | Sentence Transformers (configurable baseline) + ChromaDB vector retrieval with content-hash idempotent indexing; hybrid BM25/RRF fusion and LLM eligibility assessment are planned |
+| **Retrieval & AI (Phase 03 + 04)** | Hybrid retrieval: dependency-free Okapi BM25 keyword search + Sentence Transformers / ChromaDB semantic search, fused with Reciprocal Rank Fusion and configurable relevance signals. LLM eligibility assessment is planned |
 | **Frontend (Prepared)** | Next.js, TypeScript, Tailwind CSS (`apps/web/ARCHITECTURE.md`) |
 | **Infrastructure** | Docker, Docker Compose, Git & GitHub, environment-based configuration |
 
@@ -50,13 +50,16 @@ flowchart LR
         DocPrep["Trial Document Builder<br/>(overview / conditions / eligibility)"]
         Embed["Embedding Engine<br/>(Sentence Transformers / deterministic)"]
         SemIndex["Semantic Index Service<br/>(content-hash idempotent)"]
+        BM25Idx["BM25 Keyword Index<br/>(in-process, derived)"]
         SemSearch["Semantic Search Service"]
+        Hybrid["Hybrid Search Service<br/>(BM25 + semantic -> RRF)"]
         Repo["SQLAlchemy Repositories"]
         REST["REST API (/health, /api/v1/*)"]
     end
 
     DB[("PostgreSQL 16")]
     Vectors[("ChromaDB<br/>(derived, rebuildable index)")]
+    Keywords[("In-process BM25 index<br/>(derived, rebuildable)")]
     Web["apps/web (Planned Next.js UI)"]
 
     CTG --> Conn
@@ -69,9 +72,13 @@ flowchart LR
     Repo --> DocPrep --> Embed --> SemIndex
     SemIndex --> Vectors
     SemIndex --> Repo
+    Repo --> BM25Idx --> Keywords
     REST --> SemSearch
     SemSearch --> Vectors
     SemSearch --> Repo
+    REST --> Hybrid
+    Hybrid --> BM25Idx
+    Hybrid --> SemSearch
     Sync -. "on_trial_changed (optional)" .-> SemIndex
     Web -. "Planned" .-> REST
 ```
@@ -84,17 +91,19 @@ TRIALBRIDGE/
 │   ├── api/
 │   │   ├── alembic/              # Migrations (0001_initial_schema, 0002_sync_intelligence, 0003_semantic_index)
 │   │   ├── app/
-│   │   │   ├── api/v1/           # FastAPI routes (health, trials, registries, search, admin, admin/semantic)
+│   │   │   ├── api/v1/           # FastAPI routes (health, trials, registries, search,
+│   │   │   │                     #   admin, admin/semantic, admin/hybrid)
 │   │   │   ├── core/             # Settings, DB engine/session, logging, admin security
 │   │   │   ├── integrations/
 │   │   │   │   ├── registries/   # Adapter contract, factory, ClinicalTrials.gov, CTRI, WHO ICTRP
+│   │   │   │   ├── bm25/         # BM25 contract, tokenizer, in-process Okapi BM25 index
 │   │   │   │   └── vector_store/ # Vector store contract, ChromaDB & in-memory backends
 │   │   │   ├── models/           # SQLAlchemy ORM models & domain enums
 │   │   │   ├── repositories/     # Persistence & query repositories
 │   │   │   ├── schemas/          # Pydantic request/response & normalized schemas
 │   │   │   ├── services/         # Normalizer, eligibility parser, change detection, freshness,
 │   │   │   │                     #   ingestion, sync & scheduler, embedding, trial documents,
-│   │   │   │                     #   semantic index & semantic search
+│   │   │   │                     #   semantic index & semantic search, BM25 index & hybrid search
 │   │   │   └── main.py           # FastAPI application entrypoint (starts scheduler)
 │   │   ├── tests/                # Pytest suite with mocked HTTP transport & fixtures
 │   │   ├── alembic.ini
@@ -195,6 +204,23 @@ See [`.env.example`](.env.example) for the complete list:
 | `SEMANTIC_SEARCH_CANDIDATE_MULTIPLIER` | `4` | Candidate over-fetch factor before post-filtering |
 | `SEMANTIC_INDEX_ON_SYNC` | `false` | Auto-(re)index trials changed by a registry sync |
 | `SEMANTIC_REINDEX_BATCH_SIZE` | `100` | Batch size for full re-indexing |
+| `HYBRID_SEARCH_ENABLED` | `true` | Master switch for `/api/v1/search/hybrid` |
+| `BM25_ENABLED` | `true` | Enables the keyword (BM25) retrieval channel |
+| `BM25_K1` | `1.5` | Okapi BM25 term-frequency saturation (`> 0`) |
+| `BM25_B` | `0.75` | Okapi BM25 document-length normalisation (`0.0`–`1.0`) |
+| `HYBRID_SEARCH_DEFAULT_LIMIT` | `10` | Default number of hybrid results |
+| `HYBRID_SEARCH_MAX_LIMIT` | `50` | Hard server-side cap on hybrid results |
+| `HYBRID_CANDIDATE_MULTIPLIER` | `4` | Candidate over-fetch factor applied per retriever |
+| `HYBRID_RRF_K` | `60` | RRF smoothing constant `k` |
+| `HYBRID_BM25_WEIGHT` | `1.0` | Keyword-channel weight in the RRF sum |
+| `HYBRID_SEMANTIC_WEIGHT` | `1.0` | Semantic-channel weight in the RRF sum |
+| `HYBRID_SIGNALS_ENABLED` | `true` | Enable optional relevance ranking signals |
+| `HYBRID_SIGNAL_CONDITION_WEIGHT` | `0.4` | Weight for an exact/phrase condition match |
+| `HYBRID_SIGNAL_TITLE_WEIGHT` | `0.3` | Weight for title relevance |
+| `HYBRID_SIGNAL_INTERVENTION_WEIGHT` | `0.2` | Weight for intervention relevance |
+| `HYBRID_SIGNAL_RECRUITMENT_STATUS_WEIGHT` | `0.0` | Registry-status signal (**off by default**; not a site-availability signal) |
+| `HYBRID_SIGNAL_GEOGRAPHY_WEIGHT` | `0.2` | Weight for geographic relevance |
+| `HYBRID_SIGNAL_FRESHNESS_WEIGHT` | `0.1` | Weight for registry data freshness |
 | `CORS_ORIGINS` | `["http://localhost:3000",...]` | Allowed CORS origins (JSON array or comma-separated) |
 
 ---
@@ -499,6 +525,168 @@ Metadata filters are supported at the vector-store level for
 
 ---
 
+## Hybrid Search & Intelligent Ranking (Phase 04)
+
+Phase 04 adds **hybrid clinical trial discovery**: a keyword (**BM25**) channel and
+the Phase 03 **semantic (vector)** channel retrieve independently, and their
+rank-ordered results are fused into a single, explainable ranked list using
+**Reciprocal Rank Fusion (RRF)**. See
+[docs/architecture.md](docs/architecture.md#hybrid-search-architecture-phase-04)
+for the diagrams and formula details.
+
+> **Retrieval relevance only.** Hybrid scores describe how well a trial matches the
+> query. They are **not** a clinical eligibility assessment, a medical suitability
+> score, a diagnosis, or a treatment recommendation, and a registry `RECRUITING`
+> status **never** confirms that a hospital site has an open slot.
+
+### Why hybrid?
+
+Keyword and semantic retrieval fail in different ways: BM25 excels at exact
+medical terms, acronyms and codes but misses paraphrases; semantic retrieval
+captures meaning but can drift on rare terminology. Fusing both gives the recall of
+one and the precision of the other.
+
+### BM25 keyword retrieval
+
+- Implemented as a **dependency-free, in-process Okapi BM25** index
+  (`app/integrations/bm25/`) — no `rank_bm25` install and no model download, so CI
+  stays offline and deterministic (mirroring the Phase 03 design).
+- Indexes the **same document variants** as semantic search (`OVERVIEW`,
+  `CONDITIONS_INTERVENTIONS`, `ELIGIBILITY`): titles, conditions, summaries,
+  interventions, keywords and eligibility criteria.
+- Tokenisation lowercases, splits on non-alphanumerics, keeps numeric tokens, and
+  expands a **small curated** set of clinical abbreviations (e.g. `t2dm` →
+  `type 2 diabetes mellitus`). This is a retrieval heuristic, **not a medical
+  ontology**.
+- Documents use **stable ids** (`"{trial_id}::{variant}"`), so (re)indexing is
+  idempotent; and stale variant documents are removed when a variant's content
+  disappears — no duplicate or obsolete records.
+- Indexing is derived and rebuildable: **PostgreSQL remains the authoritative
+  store**.
+
+### Reciprocal Rank Fusion (RRF)
+
+```
+RRF(d) = Σ_i  weight_i / (k + rank_i(d))
+```
+
+- `k` is configurable (`HYBRID_RRF_K`, default 60).
+- `weight_i` are per-channel weights (`HYBRID_BM25_WEIGHT`,
+  `HYBRID_SEMANTIC_WEIGHT`), so either channel can be up- or down-weighted.
+- `rank_i(d)` is the 1-based position of trial `d` in channel `i`.
+- Trials found by only one channel still contribute; results are **deduplicated by
+  stable trial id**.
+- Raw BM25 and vector similarity scores are **never treated as comparable** — only
+  ranks are fused. Original component ranks/scores are retained for debugging.
+
+### Ranking signals
+
+Optional, fully configurable **relevance signals** refine ordering
+(`final_score = rrf_score · (1 + Σ weight_j · signal_j)`): exact condition match,
+title relevance, intervention relevance, registry recruitment status, geographic
+relevance, and registry data freshness. Weights are documented in
+[`.env.example`](.env.example) and
+[docs/architecture.md](docs/architecture.md#ranking-signals). The registry-status
+signal **defaults to weight 0** so a trial is never promoted simply because its
+registry says *recruiting*.
+
+### API usage examples
+
+```bash
+# Basic hybrid search
+curl "http://localhost:8000/api/v1/search/hybrid?q=type%202%20diabetes%20studies%20in%20India"
+
+# With a limit and relevance-aware filters
+curl "http://localhost:8000/api/v1/search/hybrid?q=breast+cancer+immunotherapy&limit=5&country=India&city=Mumbai&phase=PHASE3&recruitment_status=RECRUITING&condition=breast"
+```
+
+```jsonc
+{
+  "query": "type 2 diabetes studies in India",
+  "limit": 10,
+  "total": 1,
+  "results": [
+    {
+      "trial_id": "…",
+      "registry_source": "clinicaltrials_gov",
+      "registry_id": "NCT…",
+      "title": "…",
+      "conditions": ["Type 2 Diabetes Mellitus"],
+      "brief_summary": "…",
+      "recruitment_status": "RECRUITING",
+      "study_phase": "PHASE3",
+      "locations": ["Mumbai, India"],
+      "countries": ["India"],
+      "source_url": "https://clinicaltrials.gov/study/NCT…",
+      "registry_last_updated_date": "2026-12-01",
+      "final_score": 0.0524,
+      "rrf_score": 0.0328,
+      "signal_boost": 0.6,
+      "bm25_rank": 1,
+      "bm25_score": 3.94,
+      "semantic_rank": 2,
+      "semantic_similarity": 0.42,
+      "ranking_explanation": {
+        "matched_by": ["bm25", "semantic"],
+        "bm25_rank": 1,
+        "semantic_rank": 2,
+        "rrf_score": 0.0328,
+        "signal_boost": 0.6,
+        "signals": { "condition": 0.4, "title": 0.2 },
+        "summary": "Matched by bm25 and semantic (keyword (BM25) rank 1, semantic rank 2); RRF 0.0328; ranking signals condition +0.4, title +0.2."
+      },
+      "freshness": { "status": "FRESH", "…": "…" }
+    }
+  ],
+  "applied_filters": { "country": "India" },
+  "partial": false,
+  "component_status": { "bm25": "ok", "semantic": "ok" },
+  "ranking_notice": "Hybrid ranking combines keyword (BM25) and semantic (vector) retrieval … NOT a clinical eligibility assessment …"
+}
+```
+
+### Relevance-aware filters
+
+`country`, `city`, `phase`, `recruitment_status`, and `condition` are requested
+from both channels where supported and applied **authoritatively** against the
+resolved PostgreSQL record. A trial is only excluded by a filter that was actually
+requested, so a filter unavailable in one backend can never silently discard a
+relevant record.
+
+### Diagnostics & graceful degradation
+
+Protected admin routes expose index health and a per-request breakdown
+(per-channel result counts, duplicates removed, latency, ranking configuration,
+failed components). If one channel fails or is disabled the search still returns
+the other channel's results, flagged `partial`, rather than failing entirely.
+
+### Re-indexing the keyword index
+
+The keyword index is built automatically on first use and can be rebuilt explicitly:
+
+```bash
+# Rebuild the BM25 keyword index from PostgreSQL (protected admin route)
+curl -X POST http://localhost:8000/api/v1/admin/hybrid/reindex \
+  -H "Content-Type: application/json" \
+  -H "X-Admin-API-Key: <your-admin-api-key>" \
+  -d '{"limit": 500}'
+```
+
+### Known limitations
+
+- BM25 is a purely lexical bag-of-words model: it does not understand synonyms
+  beyond the small curated abbreviation map, and does not model word order.
+- The in-process keyword index is **not shared across processes**. With multiple
+  API workers each process builds its own index (it is cheap and rebuildable);
+  a shared/persistent keyword index is a future enhancement.
+- Ranking signals are **heuristic and configurable**, tuned by token overlap — they
+  are a discovery aid, not a clinical judgement.
+- Hybrid score magnitudes are meaningful only *relative to the current
+  configuration*; changing `HYBRID_RRF_K` or the weights changes absolute scores.
+  Compare ranks, not absolute values, across configurations.
+
+---
+
 ## Available API Endpoints
 
 | Method | Endpoint | Auth | Description |
@@ -509,6 +697,7 @@ Metadata filters are supported at the vector-store level for
 | `GET` | `/api/v1/trials/{registry_id}` | Public | Full normalized trial details, parsed criteria, sites, contacts, and status history |
 | `GET` | `/api/v1/registries/status` | Public | Configured registries, integration readiness, trial counts, and latest sync telemetry |
 | `GET` | `/api/v1/search/semantic` | Public | Semantic (natural-language) trial retrieval (`q`, `limit`, `status`, `country`, `phase`, `condition`) |
+| `GET` | `/api/v1/search/hybrid` | Public | Hybrid (BM25 + semantic) trial retrieval with RRF ranking (`q`, `limit`, `country`, `city`, `phase`, `recruitment_status`, `condition`) |
 | `POST` | `/api/v1/admin/sync/run` | `X-Admin-API-Key` | Adapter-driven synchronization for any registry (incremental by default) |
 | `GET` | `/api/v1/admin/sync/status` | `X-Admin-API-Key` | Per-registry sync health, watermarks, capabilities, and scheduler config |
 | `GET` | `/api/v1/admin/sync/history` | `X-Admin-API-Key` | Recent synchronization runs (`registry_code`, `limit`) |
@@ -516,6 +705,9 @@ Metadata filters are supported at the vector-store level for
 | `POST` | `/api/v1/admin/sync/clinicaltrials` | `X-Admin-API-Key` | Triggers idempotent ClinicalTrials.gov API v2 ingestion (Phase 01 route, retained) |
 | `POST` | `/api/v1/admin/semantic/reindex` | `X-Admin-API-Key` | Full or bounded semantic (re-)indexing of stored trials |
 | `GET` | `/api/v1/admin/semantic/status` | `X-Admin-API-Key` | Semantic index health, embedding configuration, and latest run |
+| `GET` | `/api/v1/admin/hybrid/status` | `X-Admin-API-Key` | Hybrid index health (keyword + semantic) and effective ranking configuration |
+| `GET` | `/api/v1/admin/hybrid/diagnostics` | `X-Admin-API-Key` | Per-request hybrid retrieval breakdown (counts, duplicates, latency, failed components) |
+| `POST` | `/api/v1/admin/hybrid/reindex` | `X-Admin-API-Key` | (Re-)build the BM25 keyword index from stored trials |
 
 ---
 
@@ -555,7 +747,7 @@ ruff check app tests
 ruff format --check app tests
 ```
 
-All automated tests use mocked HTTP transports and isolated SQLite databases — they do **not** depend on live ClinicalTrials.gov availability. Semantic tests **inject a mocked/deterministic embedding model and an in-process vector store**, so CI never downloads a real model or requires ChromaDB.
+All automated tests use mocked HTTP transports and isolated SQLite databases — they do **not** depend on live ClinicalTrials.gov availability. Semantic tests **inject a mocked/deterministic embedding model and an in-process vector store**, so CI never downloads a real model or requires ChromaDB. Hybrid-search tests **stub the keyword and semantic retrieval components** so RRF fusion, weighting, deduplication and graceful degradation are deterministic and offline (the BM25 index itself is dependency-free).
 
 ---
 
@@ -594,12 +786,23 @@ All automated tests use mocked HTTP transports and isolated SQLite databases —
 - [x] Modular sync→index integration (`on_trial_changed` hook, `SEMANTIC_INDEX_ON_SYNC`) and `scripts/reindex_semantic.py`
 - [x] Automated tests with mocked embedding models (no real model download in CI)
 
+### Completed (Phase 04)
+- [x] Dependency-free in-process Okapi BM25 keyword index (configurable `k1`/`b`)
+- [x] Query/document normalisation and tokenisation with a curated clinical-abbreviation map
+- [x] Keyword indexing over the same trial document variants as semantic search (stable ids; stale-document removal; no duplicates)
+- [x] Hybrid retrieval service fusing BM25 + semantic results with configurable Reciprocal Rank Fusion (RRF `k` and per-channel weights)
+- [x] Configurable relevance ranking signals (condition, title, intervention, geography, freshness; status off by default) with per-result ranking explanations
+- [x] Relevance-aware filters applied authoritatively across both channels
+- [x] Public `GET /api/v1/search/hybrid` and protected `/api/v1/admin/hybrid/{status,diagnostics,reindex}` endpoints
+- [x] Graceful degradation and per-request diagnostics (partial results, component counts, duplicates, latency, failed components)
+- [x] Automated tests for BM25 indexing, RRF fusion, weighting, dedup, filters, missing records, single-channel failure, empty/invalid queries, and explanations
+
 ### Planned Next Phases
-- [ ] Hybrid retrieval (BM25 + Sentence Transformers + ChromaDB + Reciprocal Rank Fusion)
 - [ ] LLM-assisted eligibility comparison with citations and missing-information detection
 - [ ] Patient-facing Next.js + TypeScript + Tailwind CSS UI in `apps/web`
 - [ ] Authorised CTRI structured-data integration (via ICMR-NIMS or WHO ICTRP dataset)
 - [ ] Authorised hospital-level availability verification workflow
+- [ ] Shared/persistent keyword index for multi-worker deployments
 
 ---
 

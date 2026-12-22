@@ -1,6 +1,6 @@
 # TrialBridge System Architecture
 
-## Component Overview (Phase 01 + Phase 02 + Phase 03)
+## Component Overview (Phase 01 + Phase 02 + Phase 03 + Phase 04)
 
 ```mermaid
 flowchart LR
@@ -19,16 +19,19 @@ flowchart LR
         Docs["Trial Document Builder<br/>(overview / conditions / eligibility)"]
         Embed["Embedding Engine<br/>(configurable provider)"]
         Index["Semantic Index Service<br/>(content-hash idempotent)"]
+        BM25["BM25 Keyword Index<br/>(in-process, derived)"]
         Search["Semantic Search Service<br/>(resolve hits to PostgreSQL)"]
+        Hybrid["Hybrid Search Service<br/>(BM25 + semantic -> RRF)"]
         Repos["SQLAlchemy Repositories"]
-        Routes["REST API<br/>(/health, /api/v1/*)<br/>incl. /admin/sync/* & /admin/semantic/*"]
+        Routes["REST API<br/>(/health, /api/v1/*)<br/>incl. /admin/sync/*,<br/>/admin/semantic/*,<br/>/admin/hybrid/*"]
     end
 
     PG[("PostgreSQL 16 (source of truth)<br/>trials, trial_locations, trial_sources,<br/>trial_status_history, trial_change_history,<br/>trial_site_verification, registry_sources,<br/>registry_sync_runs, registry_sync_errors,<br/>trial_index_records, semantic_index_runs")]
     Chroma[("ChromaDB<br/>(derived, rebuildable vector index)")]
+    Keyword[("In-process BM25 index<br/>(derived, rebuildable)")]
 
     Web["apps/web<br/>(Next.js + TS + Tailwind - Planned)"]
-    AI["Future Phase:<br/>BM25 + Reciprocal Rank Fusion +<br/>LLM Eligibility Assessment"]
+    AI["Future Phase:<br/>LLM Eligibility Assessment"]
 
     CTG --> Connectors
     CTRI -. "Awaiting authorised access" .-> Connectors
@@ -43,12 +46,18 @@ flowchart LR
     Repos --> Docs --> Embed --> Index
     Index --> Chroma
     Index --> Repos
+    Repos --> BM25
+    BM25 --> Keyword
     Routes --> Search
     Search --> Chroma
     Search --> Repos
+    Routes --> Hybrid
+    Hybrid --> BM25
+    Hybrid --> Search
+    Hybrid --> Repos
     SyncSvc -. "on_trial_changed (optional)" .-> Index
     Web -. "Planned" .-> Routes
-    Chroma -. "Similarity-ranked candidates" .-> AI
+    Hybrid -. "Fused hybrid ranking" .-> AI
 ```
 
 ## Synchronization Architecture (Phase 02)
@@ -225,6 +234,131 @@ trial is inserted or updated); the sync service passes a collector when
 recorded per document and **never** aborts ingestion or corrupts registry data.
 Indexing is therefore fully recoverable and can be re-run at any time.
 
+## Hybrid Search Architecture (Phase 04)
+
+Hybrid retrieval combines a **keyword (BM25)** channel and the **semantic
+(vector)** channel into a single, explainable ranked list. Both channels retrieve
+independently and each returns a rank-ordered list of **stable trial ids**; the
+lists are then fused with **Reciprocal Rank Fusion (RRF)**. Raw BM25 scores and
+vector cosine similarities are **never** compared directly — only ranks enter the
+fusion, because the two score scales are not commensurable.
+
+PostgreSQL remains the single source of truth. The BM25 index is a **derived,
+in-process, rebuildable** structure, exactly like the vector index: it is built
+from the authoritative trials and can be discarded and rebuilt at any time.
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant API as GET /api/v1/search/hybrid
+    participant Hybrid as Hybrid Search Service
+    participant BM25 as BM25 Keyword Service
+    participant Sem as Semantic Search Service
+    participant DB as PostgreSQL
+
+    Client->>API: q, limit, country, city, phase, recruitment_status, condition
+    API->>Hybrid: search(query, limit, filters)
+    par keyword channel
+        Hybrid->>BM25: search(query, filters)
+        BM25->>DB: (build index from trials if empty)
+        BM25-->>Hybrid: trial ids + raw BM25 scores (ranked)
+    and semantic channel
+        Hybrid->>Sem: search(query, filters)
+        Sem-->>Hybrid: trials + cosine similarity (ranked)
+    end
+    Hybrid->>Hybrid: convert scores -> ranks; RRF(d) = Σ w_i / (k + rank_i(d))
+    Hybrid->>Hybrid: dedupe by trial id; apply optional ranking signals
+    Hybrid->>DB: resolve/attach authoritative trials
+    Hybrid->>Hybrid: apply relevance-aware filters; sort by final score
+    Hybrid-->>API: ranked results + per-result ranking explanation
+    API-->>Client: results + component_status + partial flag + ranking_notice
+```
+
+### BM25 keyword channel
+
+`app/integrations/bm25/` implements the standard **Okapi BM25** ranking function
+in dependency-free pure Python (mirroring the role of the `rank_bm25` library,
+which is not a runtime dependency so CI never needs a download):
+
+```
+score(q, d) = Σ_t idf(t) · (tf(t, d)·(k1 + 1)) / (tf(t, d) + k1·(1 - b + b·|d|/avgdl))
+idf(t)      = ln(1 + (N - df(t) + 0.5) / (df(t) + 0.5))
+```
+
+- `k1` (`BM25_K1`, default 1.5) controls term-frequency saturation; `b`
+  (`BM25_B`, default 0.75) controls document-length normalisation.
+- Documents are the **same three variants** used by semantic indexing
+  (`OVERVIEW`, `CONDITIONS_INTERVENTIONS`, `ELIGIBILITY`) so both channels share
+  provenance; ids are stable (`"{trial_id}::{variant}"`) making indexing
+  idempotent and duplicate-free.
+- `app/integrations/bm25/tokenizer.py` lowercases, splits on non-alphanumerics,
+  keeps numeric tokens (e.g. `type 2`, `phase 3`) and appends a **small curated**
+  set of clinical abbreviations (e.g. `t2dm` → `type 2 diabetes mellitus`). This
+  is a retrieval heuristic applied symmetrically to documents and queries — **not
+  a medical ontology** and it carries no clinical meaning.
+- `BM25IndexService` (`app/services/bm25_index_service.py`) rebuilds/incrementally
+  refreshes the index from PostgreSQL and removes stale per-trial variant
+  documents when a variant's content disappears.
+
+### Reciprocal Rank Fusion
+
+```
+RRF(d) = Σ_i  weight_i / (k + rank_i(d))
+```
+
+- `k` is configurable (`HYBRID_RRF_K`, default 60).
+- `weight_i` are the per-channel weights (`HYBRID_BM25_WEIGHT`,
+  `HYBRID_SEMANTIC_WEIGHT`, both default 1.0); setting a weight to 0 effectively
+  mutes a channel without disabling it.
+- `rank_i(d)` is the 1-based position of trial `d` in channel `i`.
+- Trials that appear in **only one** list still receive that list's RRF
+  contribution; the other term is simply omitted.
+- Results are **deduplicated by stable trial id**. The original BM25 rank/score
+  and semantic rank/similarity are preserved on every result for debugging.
+
+### Ranking signals
+
+An optional, fully configurable set of **relevance signals** refines the ordering:
+
+```
+final_score = rrf_score · (1 + Σ_j weight_j · signal_j)
+```
+
+| Signal | Default weight | Behaviour |
+| --- | --- | --- |
+| `condition` | 0.4 | 1.0 for an exact/phrase medical-condition match, else query-token overlap |
+| `title` | 0.3 | Fraction of query tokens present in the trial title |
+| `intervention` | 0.2 | Fraction of query tokens present in the trial interventions |
+| `recruitment_status` | 0.0 | Registry-status priority (recruiting > enrolling-by-invitation > …) |
+| `geography` | 0.2 | Fraction of the trial's sites matching an explicit `country`/`city` request |
+| `freshness` | 0.1 | Internal data-freshness value (FRESH > NEEDS_REVALIDATION > STALE) |
+
+`HYBRID_SIGNALS_ENABLED=false` disables all signals (pure RRF ordering). These
+signals describe **retrieval relevance only** — never clinical suitability. In
+particular the `recruitment_status` signal **defaults to weight 0**: a trial is
+never promoted simply because its registry record says *recruiting*, because
+registry status never confirms hospital-level site availability.
+
+### Relevance-aware filters
+
+Filters (`recruitment_status`, `country`, `city`, `phase`, `condition`) are
+requested from both channels where the backend supports it and are then applied
+**authoritatively and retriever-independently** against the resolved PostgreSQL
+record. A trial is only ever excluded by a filter that was actually requested, so
+a filter unsupported by one backend can never silently discard a relevant record.
+
+### Graceful degradation
+
+A failure in one channel never makes the whole search unavailable:
+
+- If a channel raises, it is marked `failed` and the other channel's results are
+  returned; the response is flagged `partial` with `component_status` per channel.
+- If a channel is disabled by configuration, it is marked `disabled`.
+- Diagnostics (`/api/v1/admin/hybrid/diagnostics`) report per-channel result
+  counts, duplicates removed, per-component latency, the effective ranking
+  configuration, failed components, and any notes (e.g. retrieved trials that no
+  longer exist in PostgreSQL).
+
 ## Data Model Summary
 
 ```mermaid
@@ -381,3 +515,16 @@ external worker is required.
    measure textual closeness only. They are never presented as (and must never be
    used to infer) clinical eligibility, diagnosis, treatment, or probability of
    enrolment success. The baseline embedding model is not medically validated.
+10. **Hybrid ranking is retrieval relevance only:** fused hybrid scores order
+    results by how well they match the query; they are **not** a medical
+    suitability score, a diagnosis, or a treatment recommendation, and must never
+    be presented or used as a clinical eligibility decision.
+11. **Registry status is not site availability:** a registry `RECRUITING` status
+    never confirms that any hospital site has an open slot. Hybrid ranking
+    therefore does **not** promote a trial on registry status by default (the
+    status signal weight is 0), and hospital-level availability remains
+    `UNVERIFIED` unless confirmed by an authorised source.
+12. **Single-channel failures degrade gracefully:** the hybrid response is marked
+    `partial` and reports the failed component rather than failing the whole
+    search, and a filter unsupported by one retrieval backend never silently
+    discards a potentially relevant record.

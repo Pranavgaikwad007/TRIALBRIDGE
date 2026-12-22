@@ -104,6 +104,44 @@ class Settings(BaseSettings):
     semantic_index_on_sync: bool = False
     semantic_reindex_batch_size: int = Field(default=100, ge=1, le=1000)
 
+    # ------------------------------------------------------------------
+    # Hybrid search: BM25 keyword retrieval
+    # ------------------------------------------------------------------
+    # Dependency-free Okapi BM25 over the same trial documents used for the
+    # semantic index. The keyword index is a derived, rebuildable index; the
+    # authoritative trial data always remains in PostgreSQL.
+    bm25_enabled: bool = True
+    # BM25 term-frequency saturation (k1) and length-normalisation (b) parameters.
+    bm25_k1: float = Field(default=1.5, gt=0.0, le=10.0)
+    bm25_b: float = Field(default=0.75, ge=0.0, le=1.0)
+
+    # ------------------------------------------------------------------
+    # Hybrid search: Reciprocal Rank Fusion and ranking signals
+    # ------------------------------------------------------------------
+    hybrid_search_enabled: bool = True
+    hybrid_search_default_limit: int = Field(default=10, ge=1, le=100)
+    hybrid_search_max_limit: int = Field(default=50, ge=1, le=200)
+    # Retrieve more candidates than requested from each retriever before fusion.
+    hybrid_candidate_multiplier: int = Field(default=4, ge=1, le=20)
+    # RRF smoothing constant k in RRF(d) = sum 1 / (k + rank_i(d)).
+    hybrid_rrf_k: int = Field(default=60, ge=1, le=1000)
+    # Component weights applied to each retriever's RRF contribution.
+    hybrid_bm25_weight: float = Field(default=1.0, ge=0.0, le=10.0)
+    hybrid_semantic_weight: float = Field(default=1.0, ge=0.0, le=10.0)
+
+    # Optional, configurable ranking signals. Signals only refine *retrieval*
+    # relevance; they are NEVER a clinical eligibility or suitability judgement.
+    hybrid_signals_enabled: bool = True
+    hybrid_signal_condition_weight: float = Field(default=0.4, ge=0.0, le=5.0)
+    hybrid_signal_title_weight: float = Field(default=0.3, ge=0.0, le=5.0)
+    hybrid_signal_intervention_weight: float = Field(default=0.2, ge=0.0, le=5.0)
+    # Registry recruitment status is a deliberately weak, opt-in signal. It
+    # reflects the registry record only and NEVER confirms that a hospital site
+    # has an open slot, so it is disabled (weight 0) by default.
+    hybrid_signal_recruitment_status_weight: float = Field(default=0.0, ge=0.0, le=5.0)
+    hybrid_signal_geography_weight: float = Field(default=0.2, ge=0.0, le=5.0)
+    hybrid_signal_freshness_weight: float = Field(default=0.1, ge=0.0, le=5.0)
+
     @field_validator(
         "sync_alert_webhook_url",
         "embedding_model_version",
