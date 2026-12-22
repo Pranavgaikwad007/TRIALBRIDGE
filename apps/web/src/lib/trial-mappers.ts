@@ -23,6 +23,7 @@ export interface TrialCardData {
   registryLastUpdatedRaw: string | null;
   registryLastUpdatedDate: string | null;
   sourceUrl: string;
+  distanceKm?: number | null;
 }
 
 export function trialSummaryToCard(trial: TrialSummary): TrialCardData {
@@ -56,6 +57,7 @@ export function searchResultToCard(result: SemanticSearchResult | HybridSearchRe
     registryLastUpdatedRaw: result.registry_last_updated_raw,
     registryLastUpdatedDate: result.registry_last_updated_date,
     sourceUrl: result.source_url,
+    distanceKm: 'distance_km' in result ? result.distance_km : null,
   };
 }
 

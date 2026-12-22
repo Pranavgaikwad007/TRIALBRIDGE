@@ -24,6 +24,8 @@ class NormalizedLocation(BaseModel):
     """Normalized hospital / research site representation."""
 
     facility_name: str | None = None
+    # Street address lines where the registry publicly provides them.
+    address_lines: list[str] = Field(default_factory=list)
     city: str | None = None
     state: str | None = None
     postal_code: str | None = None
@@ -109,7 +111,9 @@ class TrialLocationResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    site_key: str | None = None
     facility_name: str | None = None
+    address_lines: list[str] = Field(default_factory=list)
     city: str | None = None
     state: str | None = None
     postal_code: str | None = None
@@ -119,6 +123,15 @@ class TrialLocationResponse(BaseModel):
     registry_site_status: str | None = None
     hospital_availability_status: str
     availability_verified_at: datetime | None = None
+    # Site-record verification state (NOT an availability signal).
+    verification_status: str = "UNVERIFIED"
+    verification_method: str | None = None
+    verification_source: str | None = None
+    verified_at: datetime | None = None
+    registry_source: str | None = None
+    source_url: str | None = None
+    registry_last_updated_date: date | None = None
+    geocode_status: str = "PENDING"
     contacts: list[dict[str, Any]] = Field(default_factory=list)
 
 

@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils';
 
 const PUBLIC_NAV = [
   { href: '/trials', label: 'Clinical Trials' },
+  { href: '/centres', label: 'Research Centres' },
   { href: '/how-it-works', label: 'How it works' },
   { href: '/about', label: 'About' },
   { href: '/privacy', label: 'Privacy & safety' },

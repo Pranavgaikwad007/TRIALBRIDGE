@@ -1158,12 +1158,68 @@ All automated tests use mocked HTTP transports and isolated SQLite databases —
 - [x] Vitest + Testing Library suite (9 files / 58 tests) covering the client, session store, patient helpers, onboarding schema, access gate and views
 - [x] Frontend docs (`apps/web/README.md`, `apps/web/ARCHITECTURE.md`)
 
+### Completed (Phase 07)
+- [x] Extended research-site data model with address, coordinates, geocoding provenance, registry update, verification metadata and deduplication (`0005_site_geolocation`)
+- [x] Modular geocoding service (`app/services/geocoding_service.py`) with configurable providers, persistent caching (`geocode_cache`), rate-limit handling and fail-safe preservation of un-geocoded addresses
+- [x] Haversine distance calculations in kilometres (`app/services/geo.py`) with strict coordinate validation and no server-IP fallback
+- [x] Research-centre discovery APIs: `GET /api/v1/sites`, `/nearby`, `/{site_id}`, `/{site_id}/trials`, `/verification-states`, `POST /{site_id}/verification` (admin), and `GET /api/v1/trials/{registry_id}/sites`
+- [x] Explicit site verification states (`UNVERIFIED`, `REGISTRY_REPORTED`, `SOURCE_CONFIRMED`, `MANUALLY_VERIFIED`, `STALE`) distinct from hospital-level participant availability
+- [x] Location-aware hybrid search supporting `country`, `state`, `city`, `latitude`, `longitude`, and `radius_km` without letting distance override clinical relevance
+- [x] Frontend `/centres` discovery page (interactive Leaflet + MarkerCluster map, map/list toggle, location selector, radius & filters) and `/centres/[siteId]` detail page
+- [x] Opt-in patient location experience storing only coarse (~1 km) browser-local coordinates when device geolocation is explicitly requested
+- [x] Backend (294 tests) and frontend (76 tests) test suites covering normalization, geocoding failures, duplicate sites, coordinate validation, distances, radius filtering, verification states and location privacy
+
 ### Planned Next Phases
-- [ ] Geolocation & research-centre discovery: geocoding, distance search, map UI and site verification states (Phase 07)
 - [ ] Authorised CTRI structured-data integration (via ICMR-NIMS or WHO ICTRP dataset)
 - [ ] Authorised hospital-level availability verification workflow
 - [ ] Shared/persistent keyword index for multi-worker deployments
 - [ ] Production identity provider (OAuth2 + per-subject scoping) and audit logging for patient data
+
+---
+
+## Geolocation & Research Centre Discovery (Phase 07)
+
+Phase 07 adds geographically useful clinical trial and research-centre discovery while keeping distance strictly secondary to clinical relevance and registry verification distinct from hospital-level slot availability.
+
+### Key Endpoints
+
+```bash
+# List research centres with composable filters
+curl "http://localhost:8000/api/v1/sites?country=India&city=Mumbai&status=RECRUITING"
+
+# Find nearest centres within 50 km of explicit coordinates (km)
+curl "http://localhost:8000/api/v1/sites/nearby?latitude=19.076&longitude=72.8777&radius_km=50"
+
+# Get a centre's profile and associated trials
+curl "http://localhost:8000/api/v1/sites/<site_id>"
+curl "http://localhost:8000/api/v1/sites/<site_id>/trials"
+
+# Get centres listed for a trial
+curl "http://localhost:8000/api/v1/trials/NCT00000001/sites"
+
+# List verification state meanings
+curl "http://localhost:8000/api/v1/sites/verification-states"
+
+# Location-aware hybrid search (distance never overrides clinical relevance)
+curl "http://localhost:8000/api/v1/search/hybrid?q=diabetes&latitude=19.076&longitude=72.8777&radius_km=100"
+```
+
+### Site Verification States
+
+| State | Meaning |
+| --- | --- |
+| `UNVERIFIED` | Appears on a trial record with no link back to a registry listing or authoritative source. |
+| `REGISTRY_REPORTED` | Listed by the source registry feed. Does **not** confirm the centre is currently enrolling. |
+| `SOURCE_CONFIRMED` | Re-confirmed against an authoritative source after ingestion. |
+| `MANUALLY_VERIFIED` | Confirmed by an authorised operator (`POST /api/v1/sites/{site_id}/verification`, protected by `X-Admin-API-Key`) with method, source, and timestamp recorded. |
+| `STALE` | Previous verification is outdated and should be re-checked. |
+
+### Privacy & Known Data Limitations
+
+- **Opt-in location:** TrialBridge never requires location permission and never substitutes the server's IP-derived location.
+- **Coarse storage:** Device coordinates are rounded to 2 decimal places (~1.1 km) and kept only in browser storage (`localStorage`); city/postal-code preferences store text only.
+- **No invented coordinates:** Addresses that cannot be geocoded are preserved as text with `has_coordinates=false` and excluded from distance/map plotting rather than assigned guessed positions.
+- **OpenStreetMap attribution:** The frontend uses Leaflet + `leaflet.markercluster` with configurable OpenStreetMap-compatible tiles (`NEXT_PUBLIC_MAP_TILE_URL` / `NEXT_PUBLIC_MAP_ATTRIBUTION`), with no secret API keys exposed in client code.
 
 ---
 

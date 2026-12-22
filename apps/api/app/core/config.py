@@ -177,6 +177,36 @@ class Settings(BaseSettings):
     # Maximum number of medical facts accepted on a single patient profile.
     patient_profile_max_facts: int = Field(default=500, ge=1, le=5000)
 
+    # ------------------------------------------------------------------
+    # Geolocation & research-centre discovery (Phase 07)
+    # ------------------------------------------------------------------
+    # Distance-based discovery. Radii are always in kilometres in API responses.
+    site_default_search_radius_km: float = Field(default=50.0, gt=0)
+    site_max_search_radius_km: float = Field(default=500.0, gt=0)
+    site_nearby_default_limit: int = Field(default=20, ge=1, le=200)
+    site_nearby_max_limit: int = Field(default=100, ge=1, le=500)
+
+    # Geocoding provider. DISABLED by default: no research-centre address is sent
+    # to a third party and no coordinate is ever invented. "nominatim" uses
+    # OpenStreetMap Nominatim and requires the provider's attribution/usage terms
+    # to be respected (a descriptive User-Agent and <= 1 request/second).
+    geocoding_enabled: bool = False
+    geocoding_provider: Literal["none", "nominatim"] = "none"
+    geocoding_base_url: str = "https://nominatim.openstreetmap.org"
+    geocoding_user_agent: str = (
+        "TrialBridge/0.1.0 (https://github.com/Pranavgaikwad007/TRIALBRIDGE)"
+    )
+    geocoding_timeout_seconds: float = Field(default=10.0, gt=0)
+    geocoding_min_interval_seconds: float = Field(default=1.0, ge=0)
+    geocoding_cache_enabled: bool = True
+
+    # Location-aware hybrid search. The distance ranking signal is OPT-IN
+    # (weight 0 by default) so proximity can never override clinical/retrieval
+    # relevance; the geography filter remains an explicit user constraint.
+    hybrid_signal_distance_weight: float = Field(default=0.0, ge=0.0, le=5.0)
+    # Age (days) after which a site record's verification is considered STALE.
+    site_verification_stale_days: int = Field(default=365, ge=1)
+
     @field_validator(
         "sync_alert_webhook_url",
         "embedding_model_version",

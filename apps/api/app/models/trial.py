@@ -20,7 +20,12 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, JSONType, TimestampMixin, generate_uuid, utc_now
-from app.models.enums import HospitalAvailabilityStatus, RecruitmentStatus
+from app.models.enums import (
+    GeocodeStatus,
+    HospitalAvailabilityStatus,
+    RecruitmentStatus,
+    SiteVerificationStatus,
+)
 
 if TYPE_CHECKING:
     from app.models.semantic_index import TrialIndexRecord
@@ -159,27 +164,52 @@ class Trial(Base, TimestampMixin):
 
 
 class TrialLocation(Base, TimestampMixin):
-    """Hospital / research site location for a clinical trial."""
+    """Hospital / research site (research centre) for a clinical trial.
+
+    A site row is the *site-level* record for one trial. Site-level recruitment
+    status is stored separately (``registry_site_status``) and MUST NOT be
+    inferred from the trial's overall recruitment status. Likewise, the site
+    verification status describes how well the site record itself has been
+    verified — it is never a participant-availability signal.
+    """
 
     __tablename__ = "trial_locations"
     __table_args__ = (
+        # Prevent duplicate sites within a trial: two registry entries that
+        # normalize to the same centre/address collapse to one row.
+        UniqueConstraint("trial_id", "site_key", name="uq_trial_location_site_key"),
         Index("ix_trial_locations_trial_id", "trial_id"),
         Index("ix_trial_locations_country", "country"),
         Index("ix_trial_locations_city", "city"),
+        Index("ix_trial_locations_state", "state"),
         Index("ix_trial_locations_hospital_availability", "hospital_availability_status"),
+        Index("ix_trial_locations_verification_status", "verification_status"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
     trial_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("trials.id", ondelete="CASCADE"), nullable=False
     )
+    # Stable identifier of the site within its trial, derived from normalized
+    # location information (name + address + city + state + country + postal).
+    # Used to de-duplicate registry entries that describe the same centre. Rows
+    # created outside ingestion may leave it NULL; the unique constraint treats
+    # NULLs as distinct, so ingestion is responsible for populating it.
+    site_key: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
     facility_name: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    # Street address lines where the registry publicly provides them.
+    address_lines: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
     city: Mapped[str | None] = mapped_column(String(160), nullable=True)
     state: Mapped[str | None] = mapped_column(String(160), nullable=True)
     postal_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     country: Mapped[str | None] = mapped_column(String(160), nullable=True)
     latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    # Registry provenance for the site record (denormalized for API convenience).
+    registry_source: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    source_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    registry_last_updated_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     # Site-level status as reported by the registry (may be absent).
     registry_site_status: Mapped[str | None] = mapped_column(String(40), nullable=True)
@@ -193,6 +223,34 @@ class TrialLocation(Base, TimestampMixin):
     availability_verified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+    # Site-record verification (how trustworthy the *record* is). Distinct from
+    # hospital_availability_status (whether the site has open places).
+    verification_status: Mapped[str] = mapped_column(
+        String(32),
+        default=SiteVerificationStatus.UNVERIFIED.value,
+        nullable=False,
+    )
+    verification_method: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    verification_source: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    # Geocoding provenance. Coordinates are NEVER invented; when an address
+    # cannot be geocoded the address is preserved and geocode_status records why.
+    geocode_status: Mapped[str] = mapped_column(
+        String(20), default=GeocodeStatus.PENDING.value, nullable=False
+    )
+    geocode_source: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    geocoded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # The normalized address string that was geocoded, so an unchanged address is
+    # never geocoded twice.
+    geocode_query: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    geocode_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+
     contacts: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list, nullable=False)
 
     trial: Mapped[Trial] = relationship(back_populates="locations")

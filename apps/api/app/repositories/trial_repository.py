@@ -9,12 +9,13 @@ from sqlalchemy import String, cast, exists, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.base import utc_now
-from app.models.enums import HospitalAvailabilityStatus
+from app.models.enums import GeocodeStatus, HospitalAvailabilityStatus, SiteVerificationStatus
 from app.models.registry_sync import RegistrySource
 from app.models.trial import Trial, TrialLocation, TrialStatusHistory
 from app.models.trial_intelligence import TrialChangeHistory, TrialSource
-from app.schemas.trial import NormalizedTrial
+from app.schemas.trial import NormalizedLocation, NormalizedTrial
 from app.services.change_detection import detect_changes
+from app.services.site_normalization import build_geocode_query, normalize_location_key
 
 UpsertAction = Literal["inserted", "updated", "unchanged"]
 
@@ -25,6 +26,94 @@ _REGISTRY_DISPLAY_NAMES: dict[str, str] = {
     "ctri": "Clinical Trials Registry - India (CTRI)",
     "who_ictrp": "WHO ICTRP",
 }
+
+# Verification states that must survive a re-sync when the corresponding site is
+# confirmed again by an authorised source.
+_DURABLE_VERIFICATION_STATES = frozenset(
+    {
+        SiteVerificationStatus.SOURCE_CONFIRMED.value,
+        SiteVerificationStatus.MANUALLY_VERIFIED.value,
+    }
+)
+
+
+def _preservation_key(
+    facility_name: object, city: object, country: object
+) -> tuple[str, str, str]:
+    """Loose location key used to carry authorised site facts across syncs."""
+    return (
+        (str(facility_name).strip().lower() if facility_name else ""),
+        (str(city).strip().lower() if city else ""),
+        (str(country).strip().lower() if country else ""),
+    )
+
+
+def _site_columns(
+    loc: NormalizedLocation,
+    normalized: NormalizedTrial,
+    *,
+    hospital_availability_status: str,
+    availability_verified_at: object,
+    verification_status: str,
+    verification_method: str | None = None,
+    verification_source: str | None = None,
+    verified_at: object = None,
+) -> dict[str, object]:
+    """Column kwargs for one site row, shared by the insert and update paths."""
+    return {
+        "site_key": normalize_location_key(
+            facility_name=loc.facility_name,
+            address_lines=loc.address_lines,
+            city=loc.city,
+            state=loc.state,
+            postal_code=loc.postal_code,
+            country=loc.country,
+        ),
+        "facility_name": loc.facility_name,
+        "address_lines": list(loc.address_lines or []),
+        "city": loc.city,
+        "state": loc.state,
+        "postal_code": loc.postal_code,
+        "country": loc.country,
+        "latitude": loc.latitude,
+        "longitude": loc.longitude,
+        "registry_source": normalized.registry_source,
+        "source_url": normalized.registry_url,
+        "registry_last_updated_date": normalized.registry_last_updated_date,
+        "registry_site_status": loc.registry_site_status,
+        "hospital_availability_status": hospital_availability_status,
+        "availability_verified_at": availability_verified_at,
+        "verification_status": verification_status,
+        "verification_method": verification_method,
+        "verification_source": verification_source,
+        "verified_at": verified_at,
+        # Coordinates arriving from a registry feed are trusted as-is; when they
+        # are absent the site is geocoded later, so status starts PENDING.
+        "geocode_status": (
+            GeocodeStatus.OK.value if loc.latitude is not None else GeocodeStatus.PENDING.value
+        ),
+        "contacts": [c.model_dump() for c in loc.contacts],
+    }
+
+
+def _dedupe_locations(locations: list[NormalizedLocation]) -> list[NormalizedLocation]:
+    """Collapse registry entries that normalize to the same site within a trial."""
+    seen: set[str] = set()
+    unique: list[NormalizedLocation] = []
+    for loc in locations:
+        key = normalize_location_key(
+            facility_name=loc.facility_name,
+            address_lines=loc.address_lines,
+            city=loc.city,
+            state=loc.state,
+            postal_code=loc.postal_code,
+            country=loc.country,
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(loc)
+    return unique
 
 
 class TrialRepository:
@@ -167,20 +256,20 @@ class TrialRepository:
             self.session.add(trial)
             self.session.flush()
 
-            for loc in normalized.locations:
+            for loc in _dedupe_locations(normalized.locations):
                 self.session.add(
                     TrialLocation(
                         trial_id=trial.id,
-                        facility_name=loc.facility_name,
-                        city=loc.city,
-                        state=loc.state,
-                        postal_code=loc.postal_code,
-                        country=loc.country,
-                        latitude=loc.latitude,
-                        longitude=loc.longitude,
-                        registry_site_status=loc.registry_site_status,
-                        hospital_availability_status=HospitalAvailabilityStatus.UNVERIFIED.value,
-                        contacts=[c.model_dump() for c in loc.contacts],
+                        **_site_columns(
+                            loc,
+                            normalized,
+                            hospital_availability_status=(
+                                HospitalAvailabilityStatus.UNVERIFIED.value
+                            ),
+                            availability_verified_at=None,
+                            # Ingested sites are registry-reported by definition.
+                            verification_status=SiteVerificationStatus.REGISTRY_REPORTED.value,
+                        ),
                     )
                 )
 
@@ -261,46 +350,84 @@ class TrialRepository:
         existing.content_hash = normalized.content_hash
         existing.raw_payload = normalized.raw_payload
 
-        # Preserve any authorised hospital-level availability verification on matching sites.
-        preserved_availability: dict[tuple[str, str, str], tuple[str, object]] = {}
+        # Preserve any authorised hospital-level availability verification and any
+        # durable site verification on matching sites across the re-sync.
+        preserved_sites: dict[tuple[str, str, str], dict[str, object]] = {}
         for old_loc in existing.locations:
-            if old_loc.hospital_availability_status != HospitalAvailabilityStatus.UNVERIFIED.value:
-                key = (
-                    (old_loc.facility_name or "").strip().lower(),
-                    (old_loc.city or "").strip().lower(),
-                    (old_loc.country or "").strip().lower(),
-                )
-                preserved_availability[key] = (
-                    old_loc.hospital_availability_status,
-                    old_loc.availability_verified_at,
-                )
+            preserved_sites[_preservation_key(old_loc.facility_name, old_loc.city, old_loc.country)] = {
+                "hospital_availability_status": old_loc.hospital_availability_status,
+                "availability_verified_at": old_loc.availability_verified_at,
+                "verification_status": old_loc.verification_status,
+                "verification_method": old_loc.verification_method,
+                "verification_source": old_loc.verification_source,
+                "verified_at": old_loc.verified_at,
+                # Geocoding provenance is preserved so an unchanged, previously
+                # geocoded address is never re-geocoded during a routine re-sync.
+                "latitude": old_loc.latitude,
+                "longitude": old_loc.longitude,
+                "geocode_status": old_loc.geocode_status,
+                "geocode_source": old_loc.geocode_source,
+                "geocoded_at": old_loc.geocoded_at,
+                "geocode_query": old_loc.geocode_query,
+                "geocode_confidence": old_loc.geocode_confidence,
+            }
 
         existing.locations.clear()
         self.session.flush()
-        for loc in normalized.locations:
-            key = (
-                (loc.facility_name or "").strip().lower(),
-                (loc.city or "").strip().lower(),
-                (loc.country or "").strip().lower(),
+        for loc in _dedupe_locations(normalized.locations):
+            previous = preserved_sites.get(
+                _preservation_key(loc.facility_name, loc.city, loc.country), {}
             )
-            availability_status, verified_at = preserved_availability.get(
-                key, (HospitalAvailabilityStatus.UNVERIFIED.value, None)
+            availability_status = HospitalAvailabilityStatus.UNVERIFIED.value
+            availability_verified_at: object = None
+            if previous.get("hospital_availability_status") not in (
+                None,
+                HospitalAvailabilityStatus.UNVERIFIED.value,
+            ):
+                availability_status = str(previous["hospital_availability_status"])
+                availability_verified_at = previous.get("availability_verified_at")
+
+            verification_status = SiteVerificationStatus.REGISTRY_REPORTED.value
+            verification_method: str | None = None
+            verification_source: str | None = None
+            verified_at: object = None
+            if previous.get("verification_status") in _DURABLE_VERIFICATION_STATES:
+                verification_status = str(previous["verification_status"])
+                verification_method = previous.get("verification_method")  # type: ignore[assignment]
+                verification_source = previous.get("verification_source")  # type: ignore[assignment]
+                verified_at = previous.get("verified_at")
+
+            columns = _site_columns(
+                loc,
+                normalized,
+                hospital_availability_status=availability_status,
+                availability_verified_at=availability_verified_at,
+                verification_status=verification_status,
+                verification_method=verification_method,
+                verification_source=verification_source,
+                verified_at=verified_at,
             )
-            existing.locations.append(
-                TrialLocation(
+            # Carry forward coordinates previously obtained by geocoding when the
+            # registry feed itself provides none and the address is unchanged.
+            if loc.latitude is None and previous.get("geocode_status") == GeocodeStatus.OK.value:
+                new_query = build_geocode_query(
                     facility_name=loc.facility_name,
+                    address_lines=loc.address_lines,
                     city=loc.city,
                     state=loc.state,
                     postal_code=loc.postal_code,
                     country=loc.country,
-                    latitude=loc.latitude,
-                    longitude=loc.longitude,
-                    registry_site_status=loc.registry_site_status,
-                    hospital_availability_status=availability_status,
-                    availability_verified_at=verified_at,  # type: ignore[arg-type]
-                    contacts=[c.model_dump() for c in loc.contacts],
                 )
-            )
+                if previous.get("geocode_query") == new_query and previous.get("latitude") is not None:
+                    columns["latitude"] = previous.get("latitude")
+                    columns["longitude"] = previous.get("longitude")
+                    columns["geocode_status"] = GeocodeStatus.OK.value
+                    columns["geocode_source"] = previous.get("geocode_source")
+                    columns["geocoded_at"] = previous.get("geocoded_at")
+                    columns["geocode_query"] = previous.get("geocode_query")
+                    columns["geocode_confidence"] = previous.get("geocode_confidence")
+
+            existing.locations.append(TrialLocation(**columns))
 
         if previous_status != new_status:
             self.session.add(

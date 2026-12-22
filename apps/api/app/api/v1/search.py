@@ -108,6 +108,21 @@ def hybrid_search(
     ),
     country: str | None = Query(default=None, max_length=120),
     city: str | None = Query(default=None, max_length=120),
+    state: str | None = Query(default=None, max_length=120),
+    latitude: float | None = Query(
+        default=None, ge=-90, le=90, description="Optional user-supplied latitude (WGS84)."
+    ),
+    longitude: float | None = Query(
+        default=None, ge=-180, le=180, description="Optional user-supplied longitude (WGS84)."
+    ),
+    radius_km: float | None = Query(
+        default=None,
+        gt=0,
+        description=(
+            "Restrict results to trials with a site within this many kilometres of "
+            "the supplied coordinates. Requires latitude and longitude."
+        ),
+    ),
     phase: str | None = Query(default=None, max_length=64, description="Study phase filter."),
     recruitment_status: RecruitmentStatus | None = Query(
         default=None,
@@ -126,13 +141,22 @@ def hybrid_search(
     recruitment status never confirms hospital-level site availability, and if one
     retrieval component fails the response is returned ``partial`` rather than
     failing entirely.
+
+    Optional geographic filters (``country``/``state``/``city`` and the explicit
+    ``latitude``/``longitude``/``radius_km`` proximity constraint) restrict results
+    to trials that genuinely have a matching site. Distance is a configurable
+    ranking signal (weight 0 by default) and never overrides clinical relevance.
     """
     filters = HybridSearchFilters(
         recruitment_status=recruitment_status.value if recruitment_status else None,
         country=country,
         city=city,
+        state=state,
         study_phase=phase,
         condition=condition,
+        latitude=latitude,
+        longitude=longitude,
+        radius_km=radius_km if (latitude is not None and longitude is not None) else None,
     )
     try:
         outcome = service.search(q, limit=limit, filters=filters)

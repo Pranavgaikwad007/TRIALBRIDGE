@@ -107,7 +107,9 @@ export interface ContactInfo {
 
 export interface TrialLocation {
   id: string;
+  site_key: string | null;
   facility_name: string | null;
+  address_lines: string[];
   city: string | null;
   state: string | null;
   postal_code: string | null;
@@ -117,6 +119,14 @@ export interface TrialLocation {
   registry_site_status: string | null;
   hospital_availability_status: string;
   availability_verified_at: string | null;
+  verification_status: string;
+  verification_method: string | null;
+  verification_source: string | null;
+  verified_at: string | null;
+  registry_source: string | null;
+  source_url: string | null;
+  registry_last_updated_date: string | null;
+  geocode_status: string;
   contacts: ContactInfo[];
 }
 
@@ -263,6 +273,7 @@ export interface HybridSearchResult {
   source_url: string;
   registry_last_updated_date: string | null;
   registry_last_updated_raw: string | null;
+  distance_km: number | null;
   final_score: number;
   rrf_score: number;
   signal_boost: number;
@@ -546,4 +557,101 @@ export interface MatchEvaluationDetail {
   missing_information: MissingInformationItem[];
   evaluated_at: string;
   notice: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Research centres (sites)                                            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * How well a research-centre record has been verified.
+ *
+ * This describes the trustworthiness of the *record*, never participant
+ * availability. A registry-reported or verified centre does not mean the
+ * hospital has an open place.
+ */
+export type SiteVerificationStatus =
+  | 'UNVERIFIED'
+  | 'REGISTRY_REPORTED'
+  | 'SOURCE_CONFIRMED'
+  | 'MANUALLY_VERIFIED'
+  | 'STALE';
+
+export type GeocodeStatus = 'PENDING' | 'OK' | 'UNAVAILABLE' | 'FAILED';
+
+/** Hospital-level participant availability. Always UNVERIFIED unless confirmed. */
+export type HospitalAvailabilityStatus =
+  | 'UNVERIFIED'
+  | 'CONFIRMED_OPEN'
+  | 'CONFIRMED_CLOSED'
+  | 'WAITLISTED';
+
+export interface ResearchSite {
+  id: string;
+  trial_id: string;
+  site_key: string;
+  research_centre_name: string | null;
+  facility_name: string | null;
+  address_lines: string[];
+  /** Single-line address assembled by the backend from the parts above. */
+  address: string;
+  city: string | null;
+  state: string | null;
+  postal_code: string | null;
+  country: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  has_coordinates: boolean;
+  /** Present only when the caller supplied coordinates (e.g. nearby search). */
+  distance_km: number | null;
+  registry_site_status: string | null;
+  hospital_availability_status: HospitalAvailabilityStatus | string;
+  availability_verified_at: string | null;
+  verification_status: SiteVerificationStatus | string;
+  verification_method: string | null;
+  verification_source: string | null;
+  verified_at: string | null;
+  registry_source: string | null;
+  source_url: string | null;
+  registry_last_updated_date: string | null;
+  last_verified_at: string | null;
+  geocode_status: GeocodeStatus | string;
+  contacts: ContactInfo[];
+  availability_notice: string;
+}
+
+/** A research centre returned by a radius search — always carries a distance. */
+export interface NearbySite extends ResearchSite {
+  distance_km: number;
+}
+
+export interface NearbySitesMeta {
+  latitude: number;
+  longitude: number;
+  radius_km: number;
+  limit: number;
+  returned: number;
+  total: number;
+  sort: string;
+}
+
+export interface NearbySites {
+  meta: NearbySitesMeta;
+  items: NearbySite[];
+  applied_filters: Record<string, string>;
+  notice: string;
+}
+
+export interface SiteTrials {
+  site_id: string;
+  research_centre_name: string | null;
+  address: string;
+  verification_status: SiteVerificationStatus | string;
+  trials: TrialSummary[];
+  notice: string;
+}
+
+export interface SiteVerificationStateInfo {
+  status: SiteVerificationStatus | string;
+  meaning: string;
 }

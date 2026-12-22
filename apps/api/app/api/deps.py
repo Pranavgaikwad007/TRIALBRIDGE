@@ -23,6 +23,8 @@ from app.services.hybrid_search_service import HybridSearchService
 from app.services.patient_service import PatientProfileService
 from app.services.semantic_index_service import SemanticIndexService
 from app.services.semantic_search_service import SemanticSearchService
+from app.services.geocoding_service import GeocodingService
+from app.services.site_service import SiteService
 
 
 def get_clinicaltrials_connector(
@@ -127,3 +129,19 @@ def get_eligibility_matching_service(
     return EligibilityMatchingService(
         db, settings, hybrid=hybrid, criteria_service=criteria
     )
+
+
+def get_site_service(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> SiteService:
+    """Provide a research-centre discovery service bound to the request session."""
+    return SiteService(db, settings)
+
+
+def get_geocoding_service(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> GeocodingService:
+    """Provide a geocoding service bound to the request session."""
+    return GeocodingService(db, settings)

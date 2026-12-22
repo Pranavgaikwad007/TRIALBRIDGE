@@ -1,10 +1,11 @@
-import { ArrowUpRight, CalendarClock, MapPin } from 'lucide-react';
+import { ArrowUpRight, CalendarClock, MapPin, Navigation } from 'lucide-react';
 import Link from 'next/link';
 
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { SaveTrialButton } from '@/components/trials/save-trial-button';
 import { RegistryStatusBadge } from '@/components/trials/status-badge';
+import { formatDistanceKm } from '@/lib/geo';
 import type { TrialCardData } from '@/lib/trial-mappers';
 import { phaseLabel, registryLabel } from '@/lib/trials';
 import { formatDate, truncate } from '@/lib/utils';
@@ -41,6 +42,12 @@ export function TrialCard({ trial, className }: { trial: TrialCardData; classNam
           <RegistryStatusBadge status={trial.recruitmentStatus} />
           {phase ? <Badge variant="outline">{phase}</Badge> : null}
           <Badge variant="muted">{registryLabel(trial.registrySource)}</Badge>
+          {formatDistanceKm(trial.distanceKm) ? (
+            <Badge variant="outline" className="gap-1 font-medium">
+              <Navigation className="size-3" aria-hidden="true" />
+              {formatDistanceKm(trial.distanceKm)}
+            </Badge>
+          ) : null}
         </div>
 
         <h3 className="text-base font-semibold leading-snug tracking-tight">

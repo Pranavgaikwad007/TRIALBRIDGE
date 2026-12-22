@@ -362,7 +362,12 @@ export function TrialDetailView({
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <p className="text-sm font-medium text-foreground">
-                      {location.facility_name ?? 'Facility not named'}
+                      <Link
+                        href={`/centres/${encodeURIComponent(location.id)}`}
+                        className="underline-offset-4 hover:text-primary hover:underline"
+                      >
+                        {location.facility_name ?? 'Facility not named'}
+                      </Link>
                     </p>
                     <p className="text-xs text-muted-foreground">
                       {[location.city, location.state, location.country].filter(Boolean).join(', ') ||

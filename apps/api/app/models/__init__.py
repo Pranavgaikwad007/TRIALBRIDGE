@@ -23,6 +23,7 @@ from app.models.enums import (
     FactSource,
     FactStatus,
     FreshnessStatus,
+    GeocodeStatus,
     HospitalAvailabilityStatus,
     IndexRecordStatus,
     IndexRunStatus,
@@ -31,9 +32,11 @@ from app.models.enums import (
     RegistryCapability,
     RegistryCode,
     RegistryIntegrationStatus,
+    SiteVerificationStatus,
     SyncRunStatus,
     SyncTrigger,
 )
+from app.models.geocode_cache import GeocodeCache
 from app.models.registry_sync import RegistrySource, SyncFailure, SyncRun
 from app.models.semantic_index import SemanticIndexRun, TrialIndexRecord
 from app.models.trial import Trial, TrialLocation, TrialStatusHistory
@@ -61,6 +64,8 @@ __all__ = [
     "FactSource",
     "FactStatus",
     "FreshnessStatus",
+    "GeocodeCache",
+    "GeocodeStatus",
     "HospitalAvailabilityStatus",
     "IndexRecordStatus",
     "IndexRunStatus",
@@ -73,6 +78,7 @@ __all__ = [
     "RegistryIntegrationStatus",
     "RegistrySource",
     "SemanticIndexRun",
+    "SiteVerificationStatus",
     "SyncFailure",
     "SyncRun",
     "SyncRunStatus",

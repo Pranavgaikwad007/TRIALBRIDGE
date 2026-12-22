@@ -65,6 +65,14 @@ class HybridSearchResult(BaseModel):
     source_url: str
     registry_last_updated_date: date | None = None
     registry_last_updated_raw: str | None = None
+    distance_km: float | None = Field(
+        default=None,
+        description=(
+            "Distance in kilometres from the user-supplied coordinates to the "
+            "nearest known trial site. Present only when a proximity filter was "
+            "applied and a site has known coordinates."
+        ),
+    )
     final_score: float = Field(description="Final fused ranking score (higher is more relevant).")
     rrf_score: float = Field(description="Reciprocal Rank Fusion component of the final score.")
     signal_boost: float = Field(description="Weighted ranking-signal contribution (fraction).")

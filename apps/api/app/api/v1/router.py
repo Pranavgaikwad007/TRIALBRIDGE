@@ -9,12 +9,14 @@ from app.api.v1.matches import router as matches_router
 from app.api.v1.patients import router as patients_router
 from app.api.v1.registries import router as registries_router
 from app.api.v1.search import router as search_router
+from app.api.v1.sites import router as sites_router
 from app.api.v1.trials import router as trials_router
 
 api_v1_router = APIRouter(prefix="/api/v1")
 api_v1_router.include_router(trials_router)
 api_v1_router.include_router(registries_router)
 api_v1_router.include_router(search_router)
+api_v1_router.include_router(sites_router)
 api_v1_router.include_router(patients_router)
 api_v1_router.include_router(matches_router)
 api_v1_router.include_router(admin_router)

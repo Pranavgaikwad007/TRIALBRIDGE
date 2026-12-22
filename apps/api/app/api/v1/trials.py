@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_eligibility_criteria_service
+from app.api.deps import get_eligibility_criteria_service, get_site_service
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.core.security import require_admin_access
@@ -15,8 +15,10 @@ from app.schemas.eligibility import (
     EligibilityExtractionRequest,
     TrialEligibilityCriteriaResponse,
 )
+from app.schemas.site import ResearchSiteResponse
 from app.schemas.trial import TrialDetailResponse, TrialSummaryResponse
 from app.services.eligibility_criteria_service import EligibilityCriteriaService
+from app.services.site_service import SiteService
 from app.services.trial_service import TrialService
 
 router = APIRouter(prefix="/trials", tags=["trials"])
@@ -119,6 +121,29 @@ def get_trial_by_registry_id(
             detail=f"Trial '{registry_id}' not found.",
         )
     return trial
+
+
+@router.get(
+    "/{registry_id}/sites",
+    response_model=list[ResearchSiteResponse],
+    summary="List research centres (sites) for a trial",
+)
+def get_trial_sites(
+    registry_id: str,
+    service: SiteService = Depends(get_site_service),
+) -> list[ResearchSiteResponse]:
+    """Return every research centre registered for a trial.
+
+    Each site carries its own verification status and address. A site being
+    listed does not confirm that the centre is enrolling or has an open place.
+    """
+    sites = service.sites_for_trial(registry_id)
+    if sites is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Trial '{registry_id}' not found.",
+        )
+    return sites
 
 
 @router.get(

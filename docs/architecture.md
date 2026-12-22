@@ -798,6 +798,33 @@ external worker is required.
 16. **No medical inference:** a diagnosis is never derived from symptoms or
     laboratory results, and medications/diagnoses are never assumed from partial
     data.
+
+## Geolocation & Research Centre Discovery (Phase 07)
+
+### Architecture
+
+- **Data model (`0005_site_geolocation`):** Extends `trial_locations` with normalized address fields (`research_centre_name`, `address`, `postal_code`), coordinates (`latitude`, `longitude`, `geocoding_source`, `geocoded_at`), registry metadata (`registry_source`, `source_url`, `last_registry_update`), verification metadata (`verification_status`, `verification_method`, `verification_source`, `last_verification_at`), and a normalized deduplication key. Adds `geocode_cache` for persistent address-to-coordinate caching.
+- **Site normalization (`app/services/site_normalization.py`):** Produces canonical address strings and deduplication keys so repeated syncs update existing sites rather than duplicating them.
+- **Geocoding service (`app/services/geocoding_service.py`):** Modular, provider-configurable service that caches successful lookups, respects rate limits, handles incomplete/invalid addresses gracefully, records source & timestamp, and never invents coordinates.
+- **Distance utilities (`app/services/geo.py`):** Implements the Haversine formula (WGS84 mean radius `6371.0088 km`), strict coordinate bounds checking (`lat ∈ [-90, 90]`, `lon ∈ [-180, 180]`), and radius clamping. All API distances are returned in kilometres.
+- **Hybrid search integration (`app/services/hybrid_search_service.py`):** Adds optional `country`, `state`, `city`, `latitude`, `longitude`, and `radius_km` parameters. Geographic relevance is applied as a configurable signal alongside existing retrieval relevance without overriding clinical relevance or implying eligibility.
+- **Frontend mapping (`apps/web/src/components/sites/`):** Uses Leaflet + `leaflet.markercluster` with dynamic client-only loading (`ssr: false`) and OpenStreetMap-compatible tiles with full attribution. Un-geocoded sites are preserved in list views and never plotted at guessed coordinates.
+
+### Verification States
+
+1. `UNVERIFIED` — Default when no authoritative source link is verified.
+2. `REGISTRY_REPORTED` — Listed by a registry feed; does not confirm open slots.
+3. `SOURCE_CONFIRMED` — Re-confirmed against an authoritative source post-ingestion.
+4. `MANUALLY_VERIFIED` — Updated only by authorised operators (`X-Admin-API-Key`) with method, source, and timestamp recorded.
+5. `STALE` — Prior verification is outdated and needs re-checking.
+
+Trial-level `recruitment_status` is stored separately from both `registry_site_status` and `hospital_availability_status` (which defaults to `UNVERIFIED`).
+
+### Privacy Principles
+
+- Location sharing is strictly opt-in; no IP geolocation fallback is used.
+- Device coordinates entered via browser geolocation are coarsened to ~1.1 km (`coarsenCoordinate`, 2 decimal places) and stored only client-side.
+- Patient addresses are never geocoded unnecessarily, and precise coordinates are never persisted on the server.
 17. **The LLM cannot decide and cannot fabricate:** the optional LLM layer is
     disabled by default, returns Pydantic-validated structured output (no
     patient-fact fields), rejects malformed responses, and only proposes a

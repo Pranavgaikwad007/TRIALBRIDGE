@@ -51,6 +51,7 @@ from app.schemas.hybrid import (
 )
 from app.services.bm25_index_service import BM25ConfigError, BM25IndexService
 from app.services.freshness_service import classify_trial_freshness
+from app.services.geo import haversine_km, is_valid_coordinates
 from app.services.semantic_search_service import (
     SemanticSearchConfigError,
     SemanticSearchFilters,
@@ -83,13 +84,32 @@ _FRESHNESS_SIGNAL_VALUE: dict[str, float] = {
 
 @dataclass(frozen=True)
 class HybridSearchFilters:
-    """Relevance-aware filters applied consistently across both retrievers."""
+    """Relevance-aware filters applied consistently across both retrievers.
+
+    The geographic fields (``country``/``state``/``city`` and the explicit
+    ``latitude``/``longitude``/``radius_km`` proximity constraint) restrict the
+    candidate set to trials that genuinely have a matching site. Distance never
+    upgrades a weak clinical/textual match: it is exposed as a ranking signal
+    whose weight is configured separately and defaults to zero.
+    """
 
     recruitment_status: str | None = None
     country: str | None = None
     city: str | None = None
+    state: str | None = None
     study_phase: str | None = None
     condition: str | None = None
+    # Optional explicit proximity constraint (user-supplied coordinates).
+    latitude: float | None = None
+    longitude: float | None = None
+    radius_km: float | None = None
+
+    @property
+    def has_proximity(self) -> bool:
+        return (
+            self.radius_km is not None
+            and is_valid_coordinates(self.latitude, self.longitude)
+        )
 
 
 @dataclass(frozen=True)
@@ -187,6 +207,7 @@ class HybridSearchService:
                 "intervention": settings.hybrid_signal_intervention_weight,
                 "recruitment_status": settings.hybrid_signal_recruitment_status_weight,
                 "geography": settings.hybrid_signal_geography_weight,
+                "distance": settings.hybrid_signal_distance_weight,
                 "freshness": settings.hybrid_signal_freshness_weight,
             },
             "bm25_enabled": settings.bm25_enabled,
@@ -422,6 +443,7 @@ class HybridSearchService:
             "intervention": _intervention_value(trial, query_tokens),
             "recruitment_status": _STATUS_SIGNAL_VALUE.get(trial.recruitment_status, 0.0),
             "geography": _geography_value(trial, filters),
+            "distance": _distance_value(trial, filters),
             "freshness": self._freshness_value(trial),
         }
         return {
@@ -554,7 +576,7 @@ def _intervention_value(trial: Trial, query_tokens: set[str]) -> float:
 
 def _geography_value(trial: Trial, filters: HybridSearchFilters) -> float:
     """Fraction of the trial's sites matching an explicitly requested geography."""
-    if not (filters.country or filters.city):
+    if not (filters.country or filters.city or filters.state):
         return 0.0
     locations = list(trial.locations)
     if not locations:
@@ -563,9 +585,42 @@ def _geography_value(trial: Trial, filters: HybridSearchFilters) -> float:
     return matches / len(locations)
 
 
+def _min_distance_km(trial: Trial, latitude: float | None, longitude: float | None) -> float | None:
+    """Nearest known site distance to the user's coordinates, or None if unknown."""
+    if not is_valid_coordinates(latitude, longitude):
+        return None
+    best: float | None = None
+    for location in trial.locations:
+        if not is_valid_coordinates(location.latitude, location.longitude):
+            continue
+        distance = haversine_km(
+            float(latitude), float(longitude), float(location.latitude), float(location.longitude)
+        )
+        if best is None or distance < best:
+            best = distance
+    return best
+
+
+def _distance_value(trial: Trial, filters: HybridSearchFilters) -> float:
+    """A 0..1 proximity signal: 1 at the search point, 0 at the radius edge.
+
+    This is a *relevance* signal only and its weight defaults to zero, so
+    proximity can never override clinical/textual relevance.
+    """
+    if not filters.has_proximity or not filters.radius_km:
+        return 0.0
+    distance = _min_distance_km(trial, filters.latitude, filters.longitude)
+    if distance is None:
+        return 0.0
+    return max(0.0, min(1.0, 1.0 - distance / filters.radius_km))
+
+
 def _location_matches(location: object, filters: HybridSearchFilters) -> bool:
     if filters.country:
         if filters.country.lower() not in str(getattr(location, "country", "") or "").lower():
+            return False
+    if filters.state:
+        if filters.state.lower() not in str(getattr(location, "state", "") or "").lower():
             return False
     if filters.city:
         if filters.city.lower() not in str(getattr(location, "city", "") or "").lower():
@@ -584,8 +639,15 @@ def _passes_filters(trial: Trial, filters: HybridSearchFilters) -> bool:
         needle = filters.condition.lower()
         if not any(needle in str(value or "").lower() for value in (trial.conditions or [])):
             return False
-    if filters.country or filters.city:
+    if filters.country or filters.city or filters.state:
         if not any(_location_matches(location, filters) for location in trial.locations):
+            return False
+    if filters.has_proximity:
+        # An explicit proximity constraint requires the trial to have a site
+        # within the radius. Trials without known coordinates cannot be confirmed
+        # to be in range and are excluded rather than assumed near.
+        distance = _min_distance_km(trial, filters.latitude, filters.longitude)
+        if distance is None or distance > float(filters.radius_km):
             return False
     return True
 
@@ -626,12 +688,19 @@ def _applied_filters(filters: HybridSearchFilters) -> dict[str, str]:
         applied["recruitment_status"] = filters.recruitment_status
     if filters.country:
         applied["country"] = filters.country
+    if filters.state:
+        applied["state"] = filters.state
     if filters.city:
         applied["city"] = filters.city
     if filters.study_phase:
         applied["phase"] = filters.study_phase
     if filters.condition:
         applied["condition"] = filters.condition
+    if filters.has_proximity:
+        # The user's exact coordinates are deliberately not echoed back; only the
+        # radius and the fact that a proximity filter applied are reported.
+        applied["radius_km"] = str(filters.radius_km)
+        applied["proximity"] = "true"
     return applied
 
 
@@ -675,9 +744,14 @@ def build_hybrid_search_result(
     candidate: HybridCandidate,
     *,
     trial_service: TrialService,
+    filters: HybridSearchFilters | None = None,
 ) -> HybridSearchResult:
     """Map a fused candidate to the public hybrid result schema."""
     trial = candidate.trial
+    distance_km: float | None = None
+    if filters is not None and filters.has_proximity:
+        measured = _min_distance_km(trial, filters.latitude, filters.longitude)
+        distance_km = round(measured, 3) if measured is not None else None
     return HybridSearchResult(
         trial_id=trial.id,
         registry_source=trial.registry_source,
@@ -692,6 +766,7 @@ def build_hybrid_search_result(
         source_url=trial.registry_url,
         registry_last_updated_date=trial.registry_last_updated_date,
         registry_last_updated_raw=trial.registry_last_updated_raw,
+        distance_km=distance_km,
         final_score=round(candidate.final_score, 6),
         rrf_score=round(candidate.rrf_score, 6),
         signal_boost=round(candidate.signal_boost, 6),
@@ -715,7 +790,9 @@ def build_hybrid_search_response(
 ) -> HybridSearchResponse:
     """Map a hybrid outcome to the public response envelope."""
     results = [
-        build_hybrid_search_result(candidate, trial_service=trial_service)
+        build_hybrid_search_result(
+            candidate, trial_service=trial_service, filters=outcome.filters
+        )
         for candidate in outcome.candidates
     ]
     return HybridSearchResponse(

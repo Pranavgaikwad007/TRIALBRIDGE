@@ -29,6 +29,11 @@ import { Separator } from '@/components/ui/separator';
 import { TrialCard } from '@/components/trials/trial-card';
 import { hybridSearch, listTrials } from '@/lib/api/endpoints';
 import { queryKeys } from '@/lib/api/query-keys';
+import { DEFAULT_RADIUS_KM, RADIUS_OPTIONS } from '@/lib/geo';
+import {
+  formatPreferredLocation,
+  usePreferredLocation,
+} from '@/lib/hooks/use-preferred-location';
 import { useRecentSearches } from '@/lib/hooks/use-recent-searches';
 import type { TrialCardData } from '@/lib/trial-mappers';
 import { searchResultToCard, trialSummaryToCard } from '@/lib/trial-mappers';
@@ -48,10 +53,21 @@ interface Filters {
   status: string;
   phase: string;
   country: string;
+  state: string;
+  city: string;
   condition: string;
+  radiusKm: string;
 }
 
-const EMPTY_FILTERS: Filters = { status: ALL, phase: ALL, country: '', condition: '' };
+const EMPTY_FILTERS: Filters = {
+  status: ALL,
+  phase: ALL,
+  country: '',
+  state: '',
+  city: '',
+  condition: '',
+  radiusKm: String(DEFAULT_RADIUS_KM),
+};
 
 function sortCards(cards: TrialCardData[], sort: string): TrialCardData[] {
   if (sort !== 'recently_updated') return cards;
@@ -76,6 +92,8 @@ function activeFilterSummary(filters: Filters): string[] {
     );
   }
   if (filters.country.trim()) active.push(`Country: ${filters.country.trim()}`);
+  if (filters.state.trim()) active.push(`State: ${filters.state.trim()}`);
+  if (filters.city.trim()) active.push(`City: ${filters.city.trim()}`);
   if (filters.condition.trim()) active.push(`Condition: ${filters.condition.trim()}`);
   return active;
 }
@@ -93,13 +111,20 @@ export function DiscoveryView() {
   const [page, setPage] = React.useState(1);
 
   const { recentSearches, recordSearch } = useRecentSearches();
+  const { location: preferredLocation, hasCoordinates } = usePreferredLocation();
+  const preferredLocationLabel = formatPreferredLocation(preferredLocation);
 
   const hasQuery = submittedQuery.trim().length > 0;
 
   const statusParam = filters.status === ALL ? undefined : filters.status;
   const phaseParam = filters.phase === ALL ? undefined : filters.phase;
   const countryParam = filters.country.trim() || undefined;
+  const stateParam = filters.state.trim() || undefined;
+  const cityParam = filters.city.trim() || undefined;
   const conditionParam = filters.condition.trim() || undefined;
+  const latParam = hasCoordinates ? preferredLocation?.latitude : undefined;
+  const lonParam = hasCoordinates ? preferredLocation?.longitude : undefined;
+  const radiusParam = hasCoordinates ? Number(filters.radiusKm) || DEFAULT_RADIUS_KM : undefined;
 
   const keywordQuery = useQuery({
     queryKey: queryKeys.trials.list({
@@ -135,7 +160,12 @@ export function DiscoveryView() {
       status: statusParam,
       phase: phaseParam,
       country: countryParam,
+      state: stateParam,
+      city: cityParam,
       condition: conditionParam,
+      latitude: latParam,
+      longitude: lonParam,
+      radius_km: radiusParam,
     }),
     queryFn: ({ signal }) =>
       hybridSearch(
@@ -145,7 +175,12 @@ export function DiscoveryView() {
           status: statusParam,
           phase: phaseParam,
           country: countryParam,
+          state: stateParam,
+          city: cityParam,
           condition: conditionParam,
+          latitude: latParam,
+          longitude: lonParam,
+          radius_km: radiusParam,
         },
         signal,
       ),
@@ -379,6 +414,56 @@ export function DiscoveryView() {
                 placeholder="e.g. India"
               />
             </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="filter-state">State / province</Label>
+              <Input
+                id="filter-state"
+                value={filters.state}
+                onChange={(event) => {
+                  setFilters((prev) => ({ ...prev, state: event.target.value }));
+                  setPage(1);
+                }}
+                placeholder="e.g. Maharashtra"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="filter-city">City</Label>
+              <Input
+                id="filter-city"
+                value={filters.city}
+                onChange={(event) => {
+                  setFilters((prev) => ({ ...prev, city: event.target.value }));
+                  setPage(1);
+                }}
+                placeholder="e.g. Mumbai"
+              />
+            </div>
+
+            {hasCoordinates ? (
+              <div className="space-y-1.5">
+                <Label htmlFor="filter-radius">Radius from {preferredLocationLabel ?? 'location'}</Label>
+                <Select
+                  value={filters.radiusKm}
+                  onValueChange={(value) => {
+                    setFilters((prev) => ({ ...prev, radiusKm: value }));
+                    setPage(1);
+                  }}
+                >
+                  <SelectTrigger id="filter-radius">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {RADIUS_OPTIONS.map((km) => (
+                      <SelectItem key={km} value={String(km)}>
+                        Within {km} km
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
 
             <div className="space-y-1.5">
               <Label htmlFor="filter-condition">Condition</Label>

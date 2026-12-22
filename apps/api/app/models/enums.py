@@ -67,6 +67,48 @@ class HospitalAvailabilityStatus(StrEnum):
     WAITLISTED = "WAITLISTED"
 
 
+class SiteVerificationStatus(StrEnum):
+    """How well a research-centre (site) record has been verified.
+
+    This describes the *provenance and trustworthiness of the site record itself*
+    (that the centre exists and is associated with the study). It is NOT a
+    participant-availability signal: a verified site does **not** mean the centre
+    currently has an open place. Registry-listed sites are ``REGISTRY_REPORTED``,
+    never "confirmed recruiting".
+
+    - UNVERIFIED: the site exists on the trial record but has not been tied back
+      to a registry listing or any authoritative source (e.g. derived or entered
+      manually without confirmation).
+    - REGISTRY_REPORTED: the site was listed by the source registry feed. This is
+      the default for ingested sites. It does NOT confirm the centre is enrolling
+      now, nor that it participates beyond the registry listing.
+    - SOURCE_CONFIRMED: the site was re-confirmed against an authoritative source
+      (e.g. the registry's own study/site page) after ingestion.
+    - MANUALLY_VERIFIED: an authorised operator confirmed the site through a
+      verification workflow (recorded with method, source and timestamp).
+    - STALE: the site's verification is outdated and should be re-checked.
+    """
+
+    UNVERIFIED = "UNVERIFIED"
+    REGISTRY_REPORTED = "REGISTRY_REPORTED"
+    SOURCE_CONFIRMED = "SOURCE_CONFIRMED"
+    MANUALLY_VERIFIED = "MANUALLY_VERIFIED"
+    STALE = "STALE"
+
+
+class GeocodeStatus(StrEnum):
+    """Outcome of attempting to geocode a research-centre address.
+
+    TrialBridge NEVER invents coordinates. When an address cannot be geocoded the
+    original address is preserved and the coordinates remain unavailable.
+    """
+
+    PENDING = "PENDING"
+    OK = "OK"
+    UNAVAILABLE = "UNAVAILABLE"
+    FAILED = "FAILED"
+
+
 class RegistryIntegrationStatus(StrEnum):
     """Operational readiness state of a registry connector."""
 
