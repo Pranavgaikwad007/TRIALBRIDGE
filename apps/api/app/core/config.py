@@ -315,7 +315,48 @@ class Settings(BaseSettings):
         return self.database_url.startswith("sqlite")
 
 
+def _validate_production_secrets(settings: Settings) -> None:
+    """Refuse to start in production when critical secrets are missing or insecure."""
+    if settings.app_env not in ("production", "staging"):
+        return
+
+    errors: list[str] = []
+
+    if not settings.auth_jwt_secret:
+        errors.append("AUTH_JWT_SECRET is required in production/staging")
+
+    if not settings.admin_api_key:
+        errors.append("ADMIN_API_KEY is required in production/staging")
+
+    if not settings.patient_data_api_key:
+        errors.append("PATIENT_DATA_API_KEY is required in production/staging")
+
+    if settings.admin_allow_dev_open:
+        errors.append("ADMIN_ALLOW_DEV_OPEN must be false in production/staging")
+
+    if settings.patient_allow_dev_open:
+        errors.append("PATIENT_ALLOW_DEV_OPEN must be false in production/staging")
+
+    if settings.debug:
+        errors.append("DEBUG must be false in production/staging")
+
+    if settings.cors_origins == ["*"] or "*" in settings.cors_origins:
+        errors.append("CORS_ORIGINS must not contain '*' in production/staging")
+
+    if settings.auth_expose_dev_tokens:
+        errors.append("AUTH_EXPOSE_DEV_TOKENS must be false in production/staging")
+
+    if errors:
+        bullet_list = "\n  - ".join(errors)
+        raise RuntimeError(
+            f"TrialBridge cannot start: {len(errors)} required configuration "
+            f"value(s) are missing or unsafe for {settings.app_env}:\n  - {bullet_list}"
+        )
+
+
 @lru_cache
 def get_settings() -> Settings:
-    """Return a cached Settings instance."""
-    return Settings()
+    """Return a cached Settings instance, with production safety checks."""
+    settings = Settings()
+    _validate_production_secrets(settings)
+    return settings

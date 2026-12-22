@@ -2,21 +2,28 @@
 
 from __future__ import annotations
 
+import os
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
-
-from app.core.config import get_settings
+from app.core.config import Settings
 from app.models import Base
+from sqlalchemy import engine_from_config, pool
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-settings = get_settings()
-config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
+# Load settings without the production safety gate — migrations need to run
+# even when not all secret environment variables are present (e.g. in CI or
+# when invoked by a DBA for maintenance).  The gateway only matters for
+# application startup, not schema management.
+settings = Settings()
+# Allow DATABASE_URL to be overridden directly (e.g. for CI or migration scripts)
+# without requiring all application secrets to be set.
+db_url = os.environ.get("DATABASE_URL") or settings.database_url
+config.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
 
 target_metadata = Base.metadata
 

@@ -2,6 +2,10 @@
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // Enable standalone output so the production Docker image only copies the
+  // minimal server bundle (server.js + node_modules snapshot) rather than the
+  // full node_modules tree.  Required by apps/web/Dockerfile stage 3.
+  output: 'standalone',
   eslint: {
     // Linting is run explicitly via `npm run lint`; keep production builds focused.
     ignoreDuringBuilds: false,

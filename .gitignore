@@ -65,3 +65,19 @@ apps/web/node_modules/
 chroma_data/
 .chroma/
 *.chroma/
+
+# CI — temporary evaluation outputs
+/tmp/
+eval_report.json
+*.eval_report.json
+
+# Backup files — never commit
+*.dump.gz
+*.dump.gz.gpg
+/backups/
+
+# Deployment SSH keys — never commit
+*.pem
+id_rsa*
+id_ed25519*
+deploy_key*

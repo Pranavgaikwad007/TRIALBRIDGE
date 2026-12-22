@@ -1,14 +1,30 @@
+# TrialBridge — development Docker Compose
+# Starts PostgreSQL + API backend.  Frontend is typically run with `npm run dev`
+# outside Docker during development.
+#
+# Usage:
+#   cp .env.example .env          # fill in secrets
+#   docker compose -f infrastructure/docker-compose.yml up
+#
+# The file reads every variable from the root .env file (or environment) with
+# safe defaults so it can also be used for quick local tests without a .env.
+
 services:
+  # ---------------------------------------------------------------------------
+  # PostgreSQL 16
+  # ---------------------------------------------------------------------------
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.6-alpine
     container_name: trialbridge-postgres
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-trialbridge}
       POSTGRES_USER: ${POSTGRES_USER:-trialbridge}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-trialbridge_dev_password}
+    # Only expose the port on localhost so the database is not reachable from the
+    # host's network interface in development.
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -16,31 +32,65 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+      start_period: 10s
+    networks:
+      - backend
 
+  # ---------------------------------------------------------------------------
+  # API — FastAPI backend
+  # ---------------------------------------------------------------------------
   api:
     build:
       context: ../apps/api
       dockerfile: Dockerfile
+      args:
+        INSTALL_EXTRAS: ""    # set to "chromadb sentence-transformers" to enable real semantic search
+        APP_VERSION: ${APP_VERSION:-0.1.0}
+    image: trialbridge-api:${APP_VERSION:-dev}
     container_name: trialbridge-api
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
     env_file:
-      - ../.env.example
+      - ../.env
     environment:
+      # Override the DATABASE_URL to use the internal service hostname.
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-trialbridge}:${POSTGRES_PASSWORD:-trialbridge_dev_password}@postgres:5432/${POSTGRES_DB:-trialbridge}
       APP_ENV: ${APP_ENV:-development}
-      ADMIN_API_KEY: ${ADMIN_API_KEY:-change-me-to-a-strong-random-secret}
-      ADMIN_ALLOW_DEV_OPEN: ${ADMIN_ALLOW_DEV_OPEN:-false}
+      UVICORN_WORKERS: ${UVICORN_WORKERS:-1}
     ports:
-      - "${API_PORT:-8000}:8000"
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    volumes:
+      # Persist ChromaDB vector store across container restarts.
+      - chroma_data:/app/.chroma
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')\""]
+      test: ["CMD-SHELL",
+             "python -c \"import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8000/health/live',timeout=4); sys.exit(0 if r.status==200 else 1)\""]
       interval: 10s
       timeout: 5s
       retries: 5
-      start_period: 15s
+      start_period: 20s
+    networks:
+      - backend
+      - frontend
 
+# ---------------------------------------------------------------------------
+# Named volumes — data persists across `docker compose down` and restarts.
+# Use `docker compose down -v` ONLY if you deliberately want to wipe data.
+# ---------------------------------------------------------------------------
 volumes:
   postgres_data:
+    driver: local
+  chroma_data:
+    driver: local
+
+# ---------------------------------------------------------------------------
+# Networks — backend services are isolated from the public interface.
+# ---------------------------------------------------------------------------
+networks:
+  backend:
+    driver: bridge
+    internal: true      # postgres is not reachable from outside Docker
+  frontend:
+    driver: bridge

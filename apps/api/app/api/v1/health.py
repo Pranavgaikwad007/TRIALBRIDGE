@@ -1,4 +1,13 @@
-"""Health check endpoint."""
+"""Health check endpoints.
+
+Three probes are exposed:
+
+GET /health        — full health (backward-compatible): checks the API and database.
+GET /health/live   — liveness probe: confirms the process is alive.
+GET /health/ready  — readiness probe: confirms every required dependency is reachable.
+
+All endpoints MUST NOT expose secrets, credentials, or patient data.
+"""
 
 from __future__ import annotations
 
@@ -10,13 +19,21 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
-from app.schemas.common import HealthResponse
+from app.schemas.common import HealthResponse, LivenessResponse, ReadinessResponse
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["health"])
 
 
-@router.get("/health", response_model=HealthResponse, summary="Service and database health check")
+# ---------------------------------------------------------------------------
+# Full health (backward-compatible)
+# ---------------------------------------------------------------------------
+
+@router.get(
+    "/health",
+    response_model=HealthResponse,
+    summary="Full service and dependency health check",
+)
 def health_check(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -38,4 +55,67 @@ def health_check(
         version=settings.app_version,
         environment=settings.app_env,
         database=db_status,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Liveness probe — used by Docker HEALTHCHECK and Kubernetes liveness probe.
+# Should only fail if the process itself is broken (import errors, deadlock).
+# Does NOT check external dependencies.
+# ---------------------------------------------------------------------------
+
+@router.get(
+    "/health/live",
+    response_model=LivenessResponse,
+    summary="Liveness probe",
+)
+def health_live(
+    settings: Settings = Depends(get_settings),
+) -> LivenessResponse:
+    """Return 200 if the application process is alive."""
+    return LivenessResponse(
+        status="ok",
+        service=settings.app_name,
+        version=settings.app_version,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Readiness probe — used by load balancers and orchestrators to decide whether
+# to send traffic to this instance.  Checks all required dependencies.
+# ---------------------------------------------------------------------------
+
+@router.get(
+    "/health/ready",
+    response_model=ReadinessResponse,
+    summary="Readiness probe",
+)
+def health_ready(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> ReadinessResponse:
+    """Return 200 when all required dependencies are reachable."""
+    checks: dict[str, str] = {}
+    overall_ok = True
+
+    # Database check.
+    try:
+        db.execute(text("SELECT 1"))
+        checks["database"] = "ok"
+    except Exception:
+        logger.exception("Readiness: database check failed")
+        checks["database"] = "error"
+        overall_ok = False
+
+    if not overall_ok:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"status": "not_ready", "checks": checks},
+        )
+
+    return ReadinessResponse(
+        status="ok",
+        service=settings.app_name,
+        version=settings.app_version,
+        checks=checks,
     )

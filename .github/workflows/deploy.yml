@@ -1,0 +1,240 @@
+name: TrialBridge Deploy
+
+# Triggers:
+#   - Push a semver tag (e.g. v1.2.3) to release to production.
+#   - Manual dispatch with environment selection for staging deployments.
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Deployment target"
+        required: true
+        default: staging
+        type: choice
+        options:
+          - staging
+          - production
+
+# Least-privilege token permissions.
+permissions:
+  contents: read
+  packages: write   # required to push to GitHub Container Registry (ghcr.io)
+
+# Never run two deployments for the same environment simultaneously.
+concurrency:
+  group: deploy-${{ github.event.inputs.environment || 'production' }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_OWNER: pranavgaikwad007
+  API_IMAGE: ghcr.io/pranavgaikwad007/trialbridge-api
+  WEB_IMAGE: ghcr.io/pranavgaikwad007/trialbridge-web
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Run the full CI suite before building release images.
+  # ---------------------------------------------------------------------------
+  ci:
+    name: CI gate
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  # ---------------------------------------------------------------------------
+  # 2. Build and publish versioned images to ghcr.io.
+  # ---------------------------------------------------------------------------
+  build-and-push:
+    name: Build & push images
+    runs-on: ubuntu-latest
+    needs: ci
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      api_digest: ${{ steps.push-api.outputs.digest }}
+      web_digest: ${{ steps.push-web.outputs.digest }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Determine version
+        id: version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/v}"
+          else
+            VERSION="sha-${GITHUB_SHA::8}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Building version: ${VERSION}"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@9780b0c442fbb1117ed29e0efdff1e18412f7567 # v3.3.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f7ce87c1d6bead3e36075b2ce75da1f6cc28aaca # v3.9.0
+
+      # -- API image -----------------------------------------------------------
+      - name: Build and push API image
+        id: push-api
+        uses: docker/build-push-action@ca877d9245402d1537745e0e356eab47c3520991 # v6.13.0
+        with:
+          context: apps/api
+          file: apps/api/Dockerfile
+          push: true
+          build-args: |
+            APP_VERSION=${{ steps.version.outputs.version }}
+          tags: |
+            ${{ env.API_IMAGE }}:${{ steps.version.outputs.version }}
+            ${{ env.API_IMAGE }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+
+      # -- Web image -----------------------------------------------------------
+      - name: Build and push web image
+        id: push-web
+        uses: docker/build-push-action@ca877d9245402d1537745e0e356eab47c3520991 # v6.13.0
+        with:
+          context: apps/web
+          file: apps/web/Dockerfile
+          push: true
+          build-args: |
+            APP_VERSION=${{ steps.version.outputs.version }}
+          tags: |
+            ${{ env.WEB_IMAGE }}:${{ steps.version.outputs.version }}
+            ${{ env.WEB_IMAGE }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+
+  # ---------------------------------------------------------------------------
+  # 3. Deploy to staging.
+  # ---------------------------------------------------------------------------
+  deploy-staging:
+    name: Deploy — staging
+    runs-on: ubuntu-latest
+    needs: build-and-push
+    environment: staging
+    if: >
+      github.event_name == 'workflow_dispatch' &&
+      github.event.inputs.environment == 'staging' ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+
+    steps:
+      - name: Deploy to staging server
+        env:
+          APP_VERSION: ${{ needs.build-and-push.outputs.version }}
+          DEPLOY_HOST: ${{ secrets.STAGING_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.STAGING_DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.STAGING_DEPLOY_SSH_KEY }}
+        run: |
+          echo "Deploying version ${APP_VERSION} to staging"
+          # Write the SSH key to a temp file (never log it).
+          KEY_FILE=$(mktemp)
+          echo "${DEPLOY_SSH_KEY}" > "${KEY_FILE}"
+          chmod 600 "${KEY_FILE}"
+          # Pull and restart containers on the remote staging host.
+          ssh -i "${KEY_FILE}" -o StrictHostKeyChecking=no \
+              "${DEPLOY_USER}@${DEPLOY_HOST}" \
+              "APP_VERSION=${APP_VERSION} \
+               docker compose \
+                 -f /opt/trialbridge/infrastructure/docker-compose.yml \
+                 -f /opt/trialbridge/infrastructure/docker-compose.prod.yml \
+               pull && \
+               APP_VERSION=${APP_VERSION} \
+               docker compose \
+                 -f /opt/trialbridge/infrastructure/docker-compose.yml \
+                 -f /opt/trialbridge/infrastructure/docker-compose.prod.yml \
+               up -d --remove-orphans"
+          rm -f "${KEY_FILE}"
+
+      - name: Verify staging health
+        env:
+          STAGING_URL: ${{ secrets.STAGING_URL }}
+        run: |
+          echo "Waiting for staging to become healthy..."
+          for i in $(seq 1 12); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${STAGING_URL}/health/live" || echo "000")
+            if [ "${STATUS}" = "200" ]; then
+              echo "Staging health check passed (attempt ${i})"
+              exit 0
+            fi
+            echo "Attempt ${i}/12: HTTP ${STATUS}. Retrying in 10s..."
+            sleep 10
+          done
+          echo "Staging health check failed after 2 minutes."
+          exit 1
+
+  # ---------------------------------------------------------------------------
+  # 4. Deploy to production (semver tags only, requires manual approval via
+  #    the GitHub environment protection rule).
+  # ---------------------------------------------------------------------------
+  deploy-production:
+    name: Deploy — production
+    runs-on: ubuntu-latest
+    needs: [build-and-push, deploy-staging]
+    environment: production
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+
+    steps:
+      - name: Deploy to production server
+        env:
+          APP_VERSION: ${{ needs.build-and-push.outputs.version }}
+          DEPLOY_HOST: ${{ secrets.PROD_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.PROD_DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.PROD_DEPLOY_SSH_KEY }}
+        run: |
+          echo "Deploying version ${APP_VERSION} to production"
+          KEY_FILE=$(mktemp)
+          echo "${DEPLOY_SSH_KEY}" > "${KEY_FILE}"
+          chmod 600 "${KEY_FILE}"
+          ssh -i "${KEY_FILE}" -o StrictHostKeyChecking=no \
+              "${DEPLOY_USER}@${DEPLOY_HOST}" \
+              "APP_VERSION=${APP_VERSION} \
+               docker compose \
+                 -f /opt/trialbridge/infrastructure/docker-compose.yml \
+                 -f /opt/trialbridge/infrastructure/docker-compose.prod.yml \
+               pull && \
+               APP_VERSION=${APP_VERSION} \
+               docker compose \
+                 -f /opt/trialbridge/infrastructure/docker-compose.yml \
+                 -f /opt/trialbridge/infrastructure/docker-compose.prod.yml \
+               up -d --remove-orphans"
+          rm -f "${KEY_FILE}"
+
+      - name: Verify production health
+        env:
+          PRODUCTION_URL: ${{ secrets.PRODUCTION_URL }}
+        run: |
+          echo "Waiting for production to become healthy..."
+          for i in $(seq 1 18); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${PRODUCTION_URL}/health/live" || echo "000")
+            if [ "${STATUS}" = "200" ]; then
+              echo "Production health check passed (attempt ${i})"
+              exit 0
+            fi
+            echo "Attempt ${i}/18: HTTP ${STATUS}. Retrying in 10s..."
+            sleep 10
+          done
+          echo "Production health check failed after 3 minutes."
+          exit 1
+
+      - name: Verify production readiness
+        env:
+          PRODUCTION_URL: ${{ secrets.PRODUCTION_URL }}
+        run: |
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${PRODUCTION_URL}/health/ready" || echo "000")
+          if [ "${STATUS}" = "200" ]; then
+            echo "Readiness probe passed."
+          else
+            echo "Readiness probe returned HTTP ${STATUS}. Deployment may be incomplete."
+            exit 1
+          fi

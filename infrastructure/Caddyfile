@@ -1,0 +1,61 @@
+# TrialBridge — Caddy reverse proxy configuration
+#
+# Replace {$TRIALBRIDGE_DOMAIN} with your actual domain, e.g. trialbridge.example.org
+# or set the TRIALBRIDGE_DOMAIN environment variable before starting Caddy.
+#
+# Caddy automatically obtains and renews TLS certificates from Let's Encrypt
+# when a real domain is configured. For local testing use `localhost` and
+# accept Caddy's self-signed certificate.
+
+{$TRIALBRIDGE_DOMAIN:localhost} {
+    # TLS is handled automatically by Caddy. No manual certificate management needed.
+
+    # Route API traffic to the backend service.
+    handle /api/* {
+        reverse_proxy api:8000 {
+            header_up Host {host}
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    # Route health checks to the backend.
+    handle /health* {
+        reverse_proxy api:8000
+    }
+
+    # Route everything else to the Next.js frontend.
+    handle {
+        reverse_proxy web:3000 {
+            header_up Host {host}
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    # Security headers (supplement those set by the API and Next.js).
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    # Gzip compression for text responses.
+    encode gzip
+
+    # Structured access log — does NOT log request bodies.
+    log {
+        output stdout
+        format json
+        level INFO
+    }
+}
+
+# Redirect plain HTTP to HTTPS.
+http://{$TRIALBRIDGE_DOMAIN:localhost} {
+    redir https://{host}{uri} permanent
+}

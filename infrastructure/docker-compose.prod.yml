@@ -1,0 +1,84 @@
+# TrialBridge — production Docker Compose overlay
+#
+# Usage (applied on top of the base compose file):
+#   docker compose \
+#     -f infrastructure/docker-compose.yml \
+#     -f infrastructure/docker-compose.prod.yml \
+#     up -d
+#
+# This file ONLY declares the deltas needed for production. All base service
+# definitions are inherited from docker-compose.yml.
+#
+# Required environment variables (set via CI secrets or a secrets manager):
+#   POSTGRES_PASSWORD, ADMIN_API_KEY, PATIENT_DATA_API_KEY,
+#   AUTH_JWT_SECRET, FIELD_ENCRYPTION_KEY, APP_VERSION,
+#   CORS_ORIGINS, NEXT_PUBLIC_API_BASE_URL
+
+services:
+  postgres:
+    restart: always
+    # Do NOT expose the port publicly in production.
+    ports: !reset []
+
+  api:
+    image: ghcr.io/pranavgaikwad007/trialbridge-api:${APP_VERSION:?APP_VERSION must be set}
+    restart: always
+    environment:
+      APP_ENV: production
+      DEBUG: "false"
+      LOG_LEVEL: INFO
+      UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS must be set for production}
+      ADMIN_ALLOW_DEV_OPEN: "false"
+      PATIENT_ALLOW_DEV_OPEN: "false"
+    # Do NOT expose the API port directly — traffic flows through the reverse proxy.
+    ports: !reset []
+
+  web:
+    image: ghcr.io/pranavgaikwad007/trialbridge-web:${APP_VERSION:?APP_VERSION must be set}
+    container_name: trialbridge-web
+    restart: always
+    environment:
+      NODE_ENV: production
+      TRIALBRIDGE_API_ORIGIN: http://api:8000
+    ports: !reset []
+    networks:
+      - frontend
+    healthcheck:
+      test: ["CMD-SHELL",
+             "node -e \"const h=require('http');const r=h.request({hostname:'127.0.0.1',port:3000,path:'/',timeout:4000},(res)=>process.exit(res.statusCode<500?0:1));r.on('error',()=>process.exit(1));r.end();\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ---------------------------------------------------------------------------
+  # Caddy reverse proxy — TLS termination, HTTPS redirect, routing.
+  # Replace with nginx or a managed load balancer if preferred.
+  # ---------------------------------------------------------------------------
+  proxy:
+    image: caddy:2.9.1-alpine
+    container_name: trialbridge-proxy
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+      - web
+    networks:
+      - frontend
+
+volumes:
+  caddy_data:
+    driver: local
+  caddy_config:
+    driver: local
+
+networks:
+  frontend:
+    driver: bridge
