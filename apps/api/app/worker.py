@@ -16,6 +16,7 @@ import threading
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
+from app.services.operations_service import write_worker_heartbeat
 from app.services.sync_scheduler import SyncScheduler
 
 logger = logging.getLogger(__name__)
@@ -44,8 +45,11 @@ def main() -> int:
     scheduler.start()
     logger.info("TrialBridge dedicated sync worker running.")
     try:
-        stop_event.wait()
+        while not stop_event.is_set():
+            write_worker_heartbeat(scheduler_running=scheduler.running)
+            stop_event.wait(timeout=30.0)
     finally:
+        write_worker_heartbeat(scheduler_running=False)
         scheduler.shutdown()
         logger.info("TrialBridge dedicated sync worker stopped.")
     return 0
