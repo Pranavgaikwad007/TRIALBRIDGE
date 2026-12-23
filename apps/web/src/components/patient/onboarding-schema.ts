@@ -186,7 +186,7 @@ export const onboardingSchema = z
       const populated = rows.filter((row) => row.display.trim() !== '');
       if (populated.length === 0) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: [section.name],
           message: 'Add at least one entry, or choose a different answer.',
         });
@@ -195,14 +195,14 @@ export const onboardingSchema = z
       rows.forEach((row, index) => {
         if (row.display.trim() === '') {
           ctx.addIssue({
-            code: z.ZodIssueCode.custom,
+            code: 'custom',
             path: [section.name, index, 'display'],
             message: 'Describe this entry, or remove the blank row.',
           });
         }
         if (section.showValue && row.value_numeric.trim() !== '' && Number.isNaN(Number(row.value_numeric))) {
           ctx.addIssue({
-            code: z.ZodIssueCode.custom,
+            code: 'custom',
             path: [section.name, index, 'value_numeric'],
             message: 'Enter a number.',
           });
@@ -212,7 +212,7 @@ export const onboardingSchema = z
 
     if (!values.consent) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['consent'],
         message: 'Please confirm you understand how this information is used.',
       });

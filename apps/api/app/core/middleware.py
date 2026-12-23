@@ -8,6 +8,7 @@ import threading
 import time
 from collections import defaultdict, deque
 from typing import Any
+from uuid import uuid4
 
 from fastapi import Request, status
 from fastapi.responses import JSONResponse
@@ -15,6 +16,8 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.responses import Response
 
 from app.core.config import Settings
+from app.core.logging import correlation_id_var, request_id_var
+from app.core.metrics import metrics
 
 logger = logging.getLogger(__name__)
 
@@ -129,57 +132,93 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         self._limiter = build_rate_limiter(settings)
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        # 1. Request body size limit (protect against payload-flooding DoS).
-        content_length = request.headers.get("content-length")
-        if content_length and content_length.isdigit():
-            if int(content_length) > self._settings.max_request_body_bytes:
-                return JSONResponse(
-                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                    content={"detail": "Request body exceeds maximum allowed size."},
-                )
+        req_id = request.headers.get("x-request-id") or uuid4().hex
+        corr_id = request.headers.get("x-correlation-id") or req_id
+        req_token = request_id_var.set(req_id)
+        corr_token = correlation_id_var.set(corr_id)
+        started = time.perf_counter()
 
-        # 2. Rate limiting on authentication endpoints (brute-force protection).
-        path = request.url.path
-        if self._settings.rate_limit_enabled and path.startswith("/api/v1/auth/"):
-            client_host = request.client.host if request.client else "unknown"
-            key = f"auth:{client_host}:{path}"
-            allowed, retry_after = self._limiter.allow(
-                key,
-                limit=self._settings.auth_rate_limit_requests,
-                window_seconds=self._settings.auth_rate_limit_window_seconds,
-            )
-            if not allowed:
-                return JSONResponse(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    content={"detail": "Too many authentication attempts. Please try again later."},
-                    headers={"Retry-After": str(retry_after)},
-                )
+        try:
+            # 1. Request body size limit (protect against payload-flooding DoS).
+            content_length = request.headers.get("content-length")
+            if content_length and content_length.isdigit():
+                if int(content_length) > self._settings.max_request_body_bytes:
+                    response: Response = JSONResponse(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        content={"detail": "Request body exceeds maximum allowed size."},
+                    )
+                    return self._finalize_response(response, request, req_id, corr_id, started)
 
-        # 3. CSRF double-submit verification for cookie-authenticated unsafe requests.
-        if (
-            request.method not in _SAFE_METHODS
-            and path not in _CSRF_EXEMPT_PATHS
-            and (
-                request.cookies.get(ACCESS_COOKIE_NAME)
-                or request.cookies.get(REFRESH_COOKIE_NAME)
-            )
-            and not request.headers.get("authorization")
-        ):
-            csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME)
-            csrf_header = request.headers.get(CSRF_HEADER_NAME)
+            # 2. Rate limiting on authentication endpoints (brute-force protection).
+            path = request.url.path
+            if self._settings.rate_limit_enabled and path.startswith("/api/v1/auth/"):
+                client_host = request.client.host if request.client else "unknown"
+                key = f"auth:{client_host}:{path}"
+                allowed, retry_after = self._limiter.allow(
+                    key,
+                    limit=self._settings.auth_rate_limit_requests,
+                    window_seconds=self._settings.auth_rate_limit_window_seconds,
+                )
+                if not allowed:
+                    response = JSONResponse(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        content={
+                            "detail": "Too many authentication attempts. Please try again later."
+                        },
+                        headers={"Retry-After": str(retry_after)},
+                    )
+                    return self._finalize_response(response, request, req_id, corr_id, started)
+
+            # 3. CSRF double-submit verification for cookie-authenticated unsafe requests.
             if (
-                not csrf_cookie
-                or not csrf_header
-                or not hmac.compare_digest(csrf_cookie, csrf_header)
-            ):
-                return JSONResponse(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    content={"detail": "CSRF verification failed."},
+                request.method not in _SAFE_METHODS
+                and path not in _CSRF_EXEMPT_PATHS
+                and (
+                    request.cookies.get(ACCESS_COOKIE_NAME)
+                    or request.cookies.get(REFRESH_COOKIE_NAME)
                 )
+                and not request.headers.get("authorization")
+            ):
+                csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME)
+                csrf_header = request.headers.get(CSRF_HEADER_NAME)
+                if (
+                    not csrf_cookie
+                    or not csrf_header
+                    or not hmac.compare_digest(csrf_cookie, csrf_header)
+                ):
+                    response = JSONResponse(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        content={"detail": "CSRF verification failed."},
+                    )
+                    return self._finalize_response(response, request, req_id, corr_id, started)
 
-        response = await call_next(request)
+            response = await call_next(request)
+            return self._finalize_response(response, request, req_id, corr_id, started)
+        finally:
+            request_id_var.reset(req_token)
+            correlation_id_var.reset(corr_token)
 
-        # 4. Security response headers (defense in depth).
+    def _finalize_response(
+        self,
+        response: Response,
+        request: Request,
+        req_id: str,
+        corr_id: str,
+        started: float,
+    ) -> Response:
+        duration_ms = (time.perf_counter() - started) * 1000.0
+        route_obj = request.scope.get("route")
+        route_template = getattr(route_obj, "path", request.url.path)
+        metrics.record_http_request(
+            method=request.method,
+            route=route_template,
+            status_code=response.status_code,
+            duration_ms=duration_ms,
+            request_id=req_id,
+        )
+        # 4. Security & correlation response headers (defense in depth).
+        response.headers.setdefault("X-Request-ID", req_id)
+        response.headers.setdefault("X-Correlation-ID", corr_id)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
