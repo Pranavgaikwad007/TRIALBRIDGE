@@ -223,3 +223,63 @@ def update_incident(
 @router.get("/incidents/{incident_id}/events", summary="Immutable incident event timeline")
 def list_incident_events(incident_id: str, db: Session = Depends(get_db)) -> list[dict]:
     return PersistentIncidentService(db).list_events(incident_id)
+
+
+@router.get("/pilot-readiness", summary="Explicit pilot readiness states (no invented scores)")
+def pilot_readiness(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    from datetime import UTC, datetime
+
+    from app.api.v1.pilot_feedback import feedback_store
+
+    db_state = "READY"
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        db_state = "BLOCKED"
+
+    redis_state = "NOT_VERIFIED"
+    if settings.rate_limit_enabled and settings.rate_limit_backend == "redis":
+        if not settings.redis_url:
+            redis_state = "BLOCKED"
+        else:
+            try:
+                import redis  # type: ignore[import-not-found]
+
+                client = redis.Redis.from_url(
+                    settings.redis_url, socket_connect_timeout=2, socket_timeout=2
+                )
+                client.ping()
+                redis_state = "READY"
+            except Exception:
+                redis_state = "BLOCKED"
+
+    workers = DistributedWorkerService(db).list_heartbeats()
+    worker_state = (
+        "READY"
+        if workers and workers[0]["status"] == "RUNNING"
+        else ("NEEDS_ATTENTION" if workers else "NOT_VERIFIED")
+    )
+    active_incidents = PersistentIncidentService(db).active_count()
+    incident_state = "NEEDS_ATTENTION" if active_incidents > 0 else "READY"
+    open_feedback = len([f for f in feedback_store.list_all() if f["status"] == "NEW"])
+
+    return {
+        "checked_at": datetime.now(UTC).isoformat(),
+        "states": {
+            "api": "READY",
+            "database": db_state,
+            "redis": redis_state,
+            "worker": worker_state,
+            "incidents": incident_state,
+            "email_delivery": "READY" if settings.email_provider == "smtp" else "NOT_VERIFIED",
+        },
+        "counts": {
+            "active_incidents": active_incidents,
+            "worker_count": len(workers),
+            "new_feedback_items": open_feedback,
+        },
+        "overall_pilot_decision": "GO_SYNTHETIC_DATA_PILOT_ONLY",
+    }

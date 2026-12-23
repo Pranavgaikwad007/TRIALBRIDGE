@@ -12,6 +12,7 @@ from app.api.v1.evaluation import router as evaluation_router
 from app.api.v1.institutions import router as institutions_router
 from app.api.v1.matches import router as matches_router
 from app.api.v1.patients import router as patients_router
+from app.api.v1.pilot_feedback import router as pilot_feedback_router
 from app.api.v1.registries import router as registries_router
 from app.api.v1.search import router as search_router
 from app.api.v1.sites import router as sites_router
@@ -32,3 +33,4 @@ api_v1_router.include_router(admin_operations_router)
 api_v1_router.include_router(admin_semantic_router)
 api_v1_router.include_router(admin_hybrid_router)
 api_v1_router.include_router(institutions_router)
+api_v1_router.include_router(pilot_feedback_router)
