@@ -248,6 +248,17 @@ class Settings(BaseSettings):
     smtp_timeout_seconds: float = Field(default=10.0, gt=0)
     email_max_retries: int = Field(default=2, ge=0, le=5)
 
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def normalize_database_url(cls, value: object) -> str:
+        """Normalize Render/Heroku postgres:// URLs to SQLAlchemy psycopg v3 format."""
+        raw = str(value).strip() if value is not None else ""
+        if raw.startswith("postgres://"):
+            return "postgresql+psycopg://" + raw[len("postgres://") :]
+        if raw.startswith("postgresql://"):
+            return "postgresql+psycopg://" + raw[len("postgresql://") :]
+        return raw
+
     @field_validator(
         "sync_alert_webhook_url",
         "embedding_model_version",
