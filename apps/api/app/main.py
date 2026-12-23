@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from app.api.v1.health import router as health_router
 from app.api.v1.router import api_v1_router
 from app.core.config import get_settings
+from app.core.error_tracking import capture_exception, init_error_tracking
 from app.core.logging import configure_logging
 from app.core.middleware import SecurityMiddleware
 from app.services.sync_scheduler import SyncScheduler
@@ -20,7 +21,19 @@ from app.services.sync_scheduler import SyncScheduler
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     settings = get_settings()
-    configure_logging(settings.log_level)
+    configure_logging(
+        settings.log_level,
+        service="trialbridge-api",
+        environment=settings.app_env,
+        json_format=settings.log_json_format,
+    )
+    init_error_tracking(
+        provider=settings.error_tracking_provider,
+        dsn=settings.sentry_dsn,
+        environment=settings.app_env,
+        release=settings.git_commit_sha or settings.app_version,
+        traces_sample_rate=settings.sentry_traces_sample_rate,
+    )
     scheduler = SyncScheduler(settings)
     scheduler.start()
     try:
@@ -71,7 +84,8 @@ def create_app() -> FastAPI:
             )
 
     @application.exception_handler(Exception)
-    async def _safe_exception_handler(_request: Request, _exc: Exception) -> JSONResponse:
+    async def _safe_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
+        capture_exception(exc)
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={"detail": "An internal server error occurred."},

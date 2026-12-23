@@ -107,6 +107,27 @@ def health_ready(
         checks["database"] = "error"
         overall_ok = False
 
+    # Optional Redis check (required when distributed rate limiting is enabled).
+    if settings.rate_limit_enabled and settings.rate_limit_backend == "redis":
+        if not settings.redis_url:
+            checks["redis"] = "error"
+            overall_ok = False
+        else:
+            try:
+                import redis  # type: ignore[import-not-found]
+
+                client = redis.Redis.from_url(
+                    settings.redis_url, socket_connect_timeout=2, socket_timeout=2
+                )
+                client.ping()
+                checks["redis"] = "ok"
+            except Exception:
+                logger.exception("Readiness: redis check failed")
+                checks["redis"] = "error"
+                overall_ok = False
+    else:
+        checks["redis"] = f"skipped ({settings.rate_limit_backend})"
+
     # Optional vector store check (only required when ChromaDB is explicitly configured).
     if settings.semantic_search_enabled and settings.vector_store_provider == "chroma":
         try:
