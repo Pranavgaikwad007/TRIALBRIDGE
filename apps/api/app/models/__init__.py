@@ -68,6 +68,13 @@ from app.models.institution import (
     PatientEnquiry,
     SiteAvailabilityHistory,
 )
+from app.models.operations import (
+    OperationalAlertState,
+    OperationalIncident,
+    OperationalIncidentEvent,
+    WorkerHeartbeatRecord,
+    WorkerJobExecution,
+)
 from app.models.registry_sync import RegistrySource, SyncFailure, SyncRun
 from app.models.semantic_index import SemanticIndexRun, TrialIndexRecord
 from app.models.trial import Trial, TrialLocation, TrialStatusHistory
@@ -121,6 +128,9 @@ __all__ = [
     "InstitutionVerificationHistory",
     "InstitutionVerificationStatus",
     "OneTimeToken",
+    "OperationalAlertState",
+    "OperationalIncident",
+    "OperationalIncidentEvent",
     "PatientEnquiry",
     "PatientFactType",
     "PatientMedicalFact",
@@ -149,4 +159,6 @@ __all__ = [
     "TrialStatusHistory",
     "UserAccount",
     "UserRole",
+    "WorkerHeartbeatRecord",
+    "WorkerJobExecution",
 ]

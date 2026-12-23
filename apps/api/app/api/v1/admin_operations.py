@@ -1,4 +1,4 @@
-"""Phase 18: Administrator-only observability, health, metrics, and incident endpoints."""
+"""Phase 19: Administrator-only distributed observability, workers, alerts, and incidents."""
 
 from __future__ import annotations
 
@@ -13,14 +13,14 @@ from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.core.metrics import metrics
 from app.models.enums import UserRole
-from app.services.operations_service import (
+from app.services.distributed_ops_service import (
+    DistributedAlertService,
+    DistributedWorkerService,
     IncidentSeverity,
     IncidentStatus,
-    alerting_service,
-    classify_registry_health,
-    incident_store,
-    read_worker_heartbeat,
+    PersistentIncidentService,
 )
+from app.services.operations_service import classify_registry_health
 from app.services.trial_service import TrialService
 
 router = APIRouter(
@@ -44,7 +44,7 @@ class IncidentUpdateRequest(BaseModel):
     resolution_notes: str | None = Field(default=None, max_length=2000)
 
 
-@router.get("/overview", summary="Overall platform health and reliability snapshot")
+@router.get("/overview", summary="Overall distributed platform health and metrics snapshot")
 def operations_overview(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -72,20 +72,36 @@ def operations_overview(
         except Exception:
             redis_status = "error"
 
+    workers = DistributedWorkerService(db).list_heartbeats()
+    primary_worker = (
+        {"status": workers[0]["status"], "age_seconds": workers[0]["age_seconds"]}
+        if workers
+        else {"status": "MISSING", "age_seconds": None}
+    )
+    active_incidents = PersistentIncidentService(db).active_count()
+    active_alerts = len(DistributedAlertService(db).list_alerts(active_only=True))
+
     return {
         "api_status": "ok",
         "database_status": db_status,
         "redis_status": redis_status,
         "vector_store_provider": settings.vector_store_provider,
         "error_tracking_provider": settings.error_tracking_provider,
-        "worker": read_worker_heartbeat(),
+        "worker": primary_worker,
+        "workers": workers,
+        # Explicitly distinguish instance-local vs shared distributed metrics.
         "metrics": metrics.snapshot(),
+        "shared_metrics": {
+            "worker_count": len(workers),
+            "active_incidents": active_incidents,
+            "active_alerts": active_alerts,
+        },
         "deployment": {
             "environment": settings.app_env,
             "version": settings.app_version,
             "git_commit_sha": settings.git_commit_sha or "UNKNOWN",
         },
-        "alerts_recorded": len(alerting_service.history),
+        "alerts_recorded": active_alerts,
     }
 
 
@@ -116,12 +132,34 @@ def registry_health(db: Session = Depends(get_db)) -> list[dict]:
     return result
 
 
-@router.get("/worker-health", summary="Dedicated sync worker heartbeat state")
-def worker_health() -> dict:
-    return read_worker_heartbeat()
+@router.get("/worker-health", summary="Multi-worker heartbeat states from shared DB")
+def worker_health(db: Session = Depends(get_db)) -> dict:
+    workers = DistributedWorkerService(db).list_heartbeats()
+    primary = workers[0] if workers else None
+    return {
+        "status": primary["status"] if primary else "MISSING",
+        "age_seconds": primary["age_seconds"] if primary else None,
+        "workers": workers,
+    }
 
 
-@router.get("/recent-errors", summary="Recent sanitized operational errors")
+@router.get("/jobs", summary="Recent durable worker job executions")
+def worker_jobs(
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    return DistributedWorkerService(db).list_recent_jobs(limit=limit)
+
+
+@router.get("/alerts", summary="Shared operational alert states")
+def list_alerts(
+    active_only: bool = Query(default=False),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    return DistributedAlertService(db).list_alerts(active_only=active_only)
+
+
+@router.get("/recent-errors", summary="Recent sanitized instance-local operational errors")
 def recent_errors(limit: int = Query(default=50, ge=1, le=100)) -> list[dict]:
     return metrics.recent_errors(limit=limit)
 
@@ -129,35 +167,50 @@ def recent_errors(limit: int = Query(default=50, ge=1, le=100)) -> list[dict]:
 @router.get(
     "/metrics",
     response_class=PlainTextResponse,
-    summary="Prometheus-compatible metrics export (admin only)",
+    summary="Prometheus-compatible instance-local metrics export (admin only)",
 )
 def prometheus_metrics() -> str:
     return metrics.render_prometheus()
 
 
-@router.get("/incidents", summary="List operational incidents")
-def list_incidents() -> list[dict]:
-    return incident_store.list_all()
+@router.get("/incidents", summary="List persistent operational incidents")
+def list_incidents(
+    status_filter: str | None = Query(default=None, alias="status"),
+    severity: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    return PersistentIncidentService(db).list_incidents(
+        status=status_filter, severity=severity, limit=limit
+    )
 
 
 @router.post("/incidents", status_code=status.HTTP_201_CREATED, summary="Create an incident")
 def create_incident(
     payload: IncidentCreateRequest,
     current: AuthenticatedUser = Depends(require_roles(UserRole.ADMIN)),
+    db: Session = Depends(get_db),
 ) -> dict:
-    return incident_store.create(
+    return PersistentIncidentService(db).create(
         title=payload.title,
         severity=payload.severity,
         affected_service=payload.affected_service,
         description=payload.description,
+        actor_id=current.user.id,
         assigned_operator=payload.assigned_operator or current.user.email,
     )
 
 
-@router.patch("/incidents/{incident_id}", summary="Update an incident")
-def update_incident(incident_id: str, payload: IncidentUpdateRequest) -> dict:
-    updated = incident_store.update(
+@router.patch("/incidents/{incident_id}", summary="Update a persistent incident")
+def update_incident(
+    incident_id: str,
+    payload: IncidentUpdateRequest,
+    current: AuthenticatedUser = Depends(require_roles(UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+) -> dict:
+    updated = PersistentIncidentService(db).update(
         incident_id,
+        actor_id=current.user.id,
         status=payload.status,
         assigned_operator=payload.assigned_operator,
         resolution_notes=payload.resolution_notes,
@@ -165,3 +218,8 @@ def update_incident(incident_id: str, payload: IncidentUpdateRequest) -> dict:
     if updated is None:
         raise HTTPException(status_code=404, detail="Incident not found.")
     return updated
+
+
+@router.get("/incidents/{incident_id}/events", summary="Immutable incident event timeline")
+def list_incident_events(incident_id: str, db: Session = Depends(get_db)) -> list[dict]:
+    return PersistentIncidentService(db).list_events(incident_id)
