@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { apiRequest } from '@/lib/api/client';
 import {
   adminInstitutionAction,
   adminListAuditEvents,
@@ -18,6 +19,17 @@ import {
   getAdminRegistryStatuses,
 } from '@/lib/api/institution-endpoints';
 import { formatDateTime } from '@/lib/utils';
+
+interface OperationsOverview {
+  api_status: string;
+  database_status: string;
+  redis_status: string;
+  vector_store_provider: string;
+  error_tracking_provider: string;
+  worker: { status: string; age_seconds: number | null };
+  metrics: { total_requests: number; http_5xx_total: number; error_rate: number };
+  deployment: { environment: string; version: string; git_commit_sha: string };
+}
 
 export default function AdminOperationsPage() {
   const queryClient = useQueryClient();
@@ -38,6 +50,13 @@ export default function AdminOperationsPage() {
   const registriesQuery = useQuery({
     queryKey: ['registries', 'status'],
     queryFn: ({ signal }) => getAdminRegistryStatuses(signal),
+  });
+
+  const opsQuery = useQuery({
+    queryKey: ['admin', 'operations', 'overview'],
+    queryFn: ({ signal }) =>
+      apiRequest<OperationsOverview>('/api/v1/admin/operations/overview', { signal }),
+    retry: false,
   });
 
   const actionMutation = useMutation({
@@ -68,6 +87,51 @@ export default function AdminOperationsPage() {
           </p>
         }
       />
+
+      {opsQuery.data ? (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Card>
+            <CardHeader className="pb-2">
+              <CardDescription>API & Database</CardDescription>
+              <CardTitle className="text-lg">
+                {opsQuery.data.api_status.toUpperCase()} / {opsQuery.data.database_status.toUpperCase()}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="text-xs text-muted-foreground">
+              Env: {opsQuery.data.deployment.environment} · v{opsQuery.data.deployment.version}
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader className="pb-2">
+              <CardDescription>Redis & Vector Store</CardDescription>
+              <CardTitle className="text-lg">{opsQuery.data.redis_status}</CardTitle>
+            </CardHeader>
+            <CardContent className="text-xs text-muted-foreground">
+              Vector: {opsQuery.data.vector_store_provider}
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader className="pb-2">
+              <CardDescription>Sync Worker Heartbeat</CardDescription>
+              <CardTitle className="text-lg">{opsQuery.data.worker.status}</CardTitle>
+            </CardHeader>
+            <CardContent className="text-xs text-muted-foreground">
+              {opsQuery.data.worker.age_seconds !== null
+                ? `Age: ${opsQuery.data.worker.age_seconds}s`
+                : 'No heartbeat recorded'}
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader className="pb-2">
+              <CardDescription>Requests & 5xx Rate</CardDescription>
+              <CardTitle className="text-lg">{opsQuery.data.metrics.total_requests}</CardTitle>
+            </CardHeader>
+            <CardContent className="text-xs text-muted-foreground">
+              5xx: {opsQuery.data.metrics.http_5xx_total} ({(opsQuery.data.metrics.error_rate * 100).toFixed(2)}%)
+            </CardContent>
+          </Card>
+        </div>
+      ) : null}
 
       <Card>
         <CardHeader>

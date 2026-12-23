@@ -248,6 +248,15 @@ class Settings(BaseSettings):
     smtp_timeout_seconds: float = Field(default=10.0, gt=0)
     email_max_retries: int = Field(default=2, ge=0, le=5)
 
+    # ------------------------------------------------------------------
+    # Observability & error tracking (Phase 18)
+    # ------------------------------------------------------------------
+    error_tracking_provider: Literal["disabled", "sentry"] = "disabled"
+    sentry_dsn: str | None = None
+    sentry_traces_sample_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    log_json_format: bool = True
+    git_commit_sha: str | None = None
+
     @field_validator("database_url", mode="before")
     @classmethod
     def normalize_database_url(cls, value: object) -> str:
