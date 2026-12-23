@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, status
 
 router = APIRouter(prefix="/evaluation", tags=["evaluation"])
 
-_REPORT_PATH = Path(__file__).resolve().parents[4] / "eval" / "latest_report.json"
+_REPORT_PATH = Path(__file__).resolve().parents[5] / "eval" / "latest_report.json"
 
 
 @router.get(

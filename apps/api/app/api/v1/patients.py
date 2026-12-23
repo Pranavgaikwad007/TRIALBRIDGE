@@ -12,9 +12,9 @@ Privacy and safety:
   a diagnosis, a treatment recommendation, or a declaration of clinical
   eligibility, and no percentage is presented as a probability of eligibility.
 
-Limitation: TrialBridge does not yet implement per-user identity or per-profile
-authorization, so these endpoints are NOT production-ready. See the privacy and
-security documentation before exposing them.
+Access control: interactive user routes enforce JWT identity, RBAC, and strict
+profile ownership checks via ``app.core.auth_deps``; service-to-service callers
+without a user session must supply the scoped ``X-Patient-API-Key`` header.
 """
 
 from __future__ import annotations

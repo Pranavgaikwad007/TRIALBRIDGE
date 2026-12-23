@@ -549,12 +549,14 @@ def get_enquiry(
         enquiry = svc._repo.get_enquiry(enquiry_id)
         if not enquiry:
             raise HTTPException(status_code=404, detail="Enquiry not found.")
-        # Authorize: patient owns it OR user is active staff at the institution.
+        # Authorize: patient owns it OR user is active staff at a verified institution.
         if enquiry.patient_user_id == current.user.id:
             return enquiry
         mem = svc.get_active_membership(current.user.id)
         if mem and mem.institution_id == enquiry.institution_id:
-            return enquiry
+            inst = svc.get_institution(mem.institution_id)
+            if inst.verification_status == InstitutionVerificationStatus.VERIFIED.value:
+                return enquiry
         raise HTTPException(status_code=403, detail="Not authorized.")
     except InstitutionError as exc:
         raise _http(exc) from exc
@@ -600,7 +602,11 @@ def get_enquiry_messages(
         is_staff = False
         if not is_patient:
             mem = svc.get_active_membership(current.user.id)
-            is_staff = mem is not None and mem.institution_id == enquiry.institution_id
+            if mem is not None and mem.institution_id == enquiry.institution_id:
+                inst = svc.get_institution(mem.institution_id)
+                is_staff = (
+                    inst.verification_status == InstitutionVerificationStatus.VERIFIED.value
+                )
         if not is_patient and not is_staff:
             raise HTTPException(status_code=403, detail="Not authorized.")
         return svc.get_enquiry_messages(
@@ -630,6 +636,9 @@ def get_enquiry_history(
         mem = svc.get_active_membership(current.user.id)
         if not mem or mem.institution_id != enquiry.institution_id:
             raise HTTPException(status_code=403, detail="Not authorized.")
+        inst = svc.get_institution(mem.institution_id)
+        if inst.verification_status != InstitutionVerificationStatus.VERIFIED.value:
+            raise HTTPException(status_code=403, detail="Institution is not verified.")
     return svc.get_enquiry_status_history(enquiry_id)
 
 
@@ -653,6 +662,14 @@ def list_institution_enquiries(
 ):
     try:
         _mem, institution = svc.require_active_membership(current.user.id)
+        if institution.verification_status != InstitutionVerificationStatus.VERIFIED.value:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "This institution is not verified. Research features are only "
+                    "available to verified institutions."
+                ),
+            )
         rows, total = svc.list_institution_enquiries(
             institution.id,
             site_id=site_id,

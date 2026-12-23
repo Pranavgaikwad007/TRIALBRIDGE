@@ -44,7 +44,6 @@ LABEL org.opencontainers.image.title="TrialBridge API" \
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app \
     PATH="/install/bin:$PATH" \
     PYTHONPATH="/install/lib/python3.12/site-packages:/app"
 

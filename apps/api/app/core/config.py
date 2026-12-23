@@ -324,6 +324,13 @@ def _validate_production_secrets(settings: Settings) -> None:
 
     if not settings.auth_jwt_secret:
         errors.append("AUTH_JWT_SECRET is required in production/staging")
+    elif len(settings.auth_jwt_secret) < 32:
+        errors.append("AUTH_JWT_SECRET must be at least 32 characters in production/staging")
+
+    if "trialbridge_dev_password" in settings.database_url:
+        errors.append(
+            "DATABASE_URL must not use the default development password in production/staging"
+        )
 
     if not settings.admin_api_key:
         errors.append("ADMIN_API_KEY is required in production/staging")

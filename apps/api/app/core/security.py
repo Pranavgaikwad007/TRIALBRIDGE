@@ -95,9 +95,9 @@ def require_patient_access(
     - If unset, access is allowed ONLY when `APP_ENV=development` AND
       `PATIENT_ALLOW_DEV_OPEN=true`; otherwise it fails closed with HTTP 503.
 
-    Limitation: this guards *who* can reach the endpoints; TrialBridge does not
-    yet implement per-user identity or per-profile authorization, so these
-    endpoints are NOT production-ready. See the privacy documentation.
+    Limitation: this key guards service-to-service access when no user session
+    is presented; interactive user routes enforce JWT identity, RBAC, and strict
+    profile ownership checks via ``app.core.auth_deps``.
     """
     _enforce_api_key(
         configured_key=settings.patient_data_api_key,

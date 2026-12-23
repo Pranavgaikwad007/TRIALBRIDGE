@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth_crypto import generate_opaque_token, hash_token
 from app.models.base import generate_uuid, utc_now
+from app.models.eligibility import PatientProfile
 from app.models.enums import (
     AuditOutcome,
     EnquiryStatus,
@@ -542,6 +543,10 @@ class InstitutionService:
                 "Explicit consent is required to submit an enquiry.", status_code=422
             )
 
+        profile = self._db.get(PatientProfile, patient_profile_id)
+        if profile is None or profile.owner_user_id != patient_user_id:
+            raise InstitutionError("Patient profile not found.", status_code=404)
+
         now = utc_now()
         enquiry = PatientEnquiry(
             id=generate_uuid(),
@@ -668,6 +673,7 @@ class InstitutionService:
         new_status: str,
         note: str | None = None,
     ) -> PatientEnquiry:
+        _ensure_verified(institution)
         if enquiry.institution_id != institution.id:
             raise InstitutionError("Not authorized.", status_code=403)
         previous = enquiry.status
@@ -692,6 +698,7 @@ class InstitutionService:
         message_body: str,
         visible_to_patient: bool = True,
     ) -> EnquiryMessage:
+        _ensure_verified(institution)
         if enquiry.institution_id != institution.id:
             raise InstitutionError("Not authorized.", status_code=403)
         # Automatically advance status.
