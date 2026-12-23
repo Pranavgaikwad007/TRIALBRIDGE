@@ -381,3 +381,89 @@ class DeletionRequestStatus(StrEnum):
     IN_REVIEW = "IN_REVIEW"
     COMPLETED = "COMPLETED"
     REJECTED = "REJECTED"
+
+
+# ---------------------------------------------------------------------------
+# Phase 13: Clinical Research Network
+# ---------------------------------------------------------------------------
+
+
+class InstitutionType(StrEnum):
+    """Type of a registered research institution."""
+
+    HOSPITAL = "HOSPITAL"
+    CLINICAL_RESEARCH_CENTRE = "CLINICAL_RESEARCH_CENTRE"
+    MEDICAL_COLLEGE = "MEDICAL_COLLEGE"
+    RESEARCH_INSTITUTE = "RESEARCH_INSTITUTE"
+    CLINICAL_TRIAL_ORGANISATION = "CLINICAL_TRIAL_ORGANISATION"
+
+
+class InstitutionVerificationStatus(StrEnum):
+    """Lifecycle verification state of a research institution.
+
+    Registration never automatically grants VERIFIED status. Only an authorised
+    TrialBridge administrator may set VERIFIED, REJECTED, or SUSPENDED.
+    """
+
+    PENDING_VERIFICATION = "PENDING_VERIFICATION"
+    VERIFIED = "VERIFIED"
+    REJECTED = "REJECTED"
+    SUSPENDED = "SUSPENDED"
+
+
+class InstitutionStaffRole(StrEnum):
+    """Role held by a staff member within a verified institution."""
+
+    INSTITUTION_ADMIN = "INSTITUTION_ADMIN"
+    PRINCIPAL_INVESTIGATOR = "PRINCIPAL_INVESTIGATOR"
+    RESEARCH_COORDINATOR = "RESEARCH_COORDINATOR"
+    SITE_STAFF = "SITE_STAFF"
+
+
+class InstitutionMembershipStatus(StrEnum):
+    """Lifecycle status of a staff member's institution membership."""
+
+    INVITED = "INVITED"
+    ACTIVE = "ACTIVE"
+    SUSPENDED = "SUSPENDED"
+    REVOKED = "REVOKED"
+
+
+class SiteAvailabilityStatus(StrEnum):
+    """Institution-managed site-level availability for a trial.
+
+    Critical distinction: a registry showing RECRUITING does NOT mean that a
+    specific research site currently has available participant slots. Only
+    authorised staff at the site may set a value other than UNKNOWN / UNVERIFIED.
+    """
+
+    AVAILABLE = "AVAILABLE"
+    NOT_CURRENTLY_ACCEPTING = "NOT_CURRENTLY_ACCEPTING"
+    WAITLIST = "WAITLIST"
+    UNKNOWN = "UNKNOWN"
+    UNVERIFIED = "UNVERIFIED"
+
+
+class EnquiryStatus(StrEnum):
+    """Lifecycle status of a patient-to-centre enquiry.
+
+    An enquiry is NOT an eligibility decision, acceptance, or enrolment. It is
+    only a request for contact.
+    """
+
+    DRAFT = "DRAFT"
+    SUBMITTED = "SUBMITTED"
+    RECEIVED_BY_CENTRE = "RECEIVED_BY_CENTRE"
+    UNDER_REVIEW = "UNDER_REVIEW"
+    RESPONSE_SENT = "RESPONSE_SENT"
+    PATIENT_WITHDREW = "PATIENT_WITHDREW"
+    CLOSED = "CLOSED"
+    REJECTED = "REJECTED"
+
+
+class EnquiryContactMethod(StrEnum):
+    """Patient-preferred method of contact for an enquiry response."""
+
+    EMAIL = "EMAIL"
+    PHONE = "PHONE"
+    IN_APP = "IN_APP"

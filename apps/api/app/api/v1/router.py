@@ -8,6 +8,7 @@ from app.api.v1.admin_semantic import router as admin_semantic_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.consent import router as consent_router
 from app.api.v1.evaluation import router as evaluation_router
+from app.api.v1.institutions import router as institutions_router
 from app.api.v1.matches import router as matches_router
 from app.api.v1.patients import router as patients_router
 from app.api.v1.registries import router as registries_router
@@ -28,3 +29,4 @@ api_v1_router.include_router(matches_router)
 api_v1_router.include_router(admin_router)
 api_v1_router.include_router(admin_semantic_router)
 api_v1_router.include_router(admin_hybrid_router)
+api_v1_router.include_router(institutions_router)
