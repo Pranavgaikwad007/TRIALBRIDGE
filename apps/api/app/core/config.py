@@ -224,11 +224,29 @@ class Settings(BaseSettings):
     field_encryption_key: str | None = None
     # Rate limiting & request size limits.
     rate_limit_enabled: bool = True
+    rate_limit_backend: Literal["memory", "redis"] = "memory"
+    redis_url: str | None = None
+    rate_limit_fail_open: bool = False
     auth_rate_limit_requests: int = Field(default=30, ge=1, le=1000)
     auth_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
     max_request_body_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
     # Allow returning reset/verification tokens ONLY in development/test for local verification.
     auth_expose_dev_tokens: bool = False
+
+    # ------------------------------------------------------------------
+    # Transactional email (Phase 15)
+    # ------------------------------------------------------------------
+    email_provider: Literal["disabled", "console", "smtp"] = "disabled"
+    email_from_address: str = "no-reply@trialbridge.local"
+    email_from_name: str = "TrialBridge"
+    frontend_base_url: str = "http://localhost:3000"
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_use_tls: bool = True
+    smtp_timeout_seconds: float = Field(default=10.0, gt=0)
+    email_max_retries: int = Field(default=2, ge=0, le=5)
 
     @field_validator(
         "sync_alert_webhook_url",
@@ -297,6 +315,10 @@ class Settings(BaseSettings):
         "eligibility_llm_api_key",
         "auth_jwt_secret",
         "field_encryption_key",
+        "redis_url",
+        "smtp_host",
+        "smtp_username",
+        "smtp_password",
         mode="before",
     )
     @classmethod

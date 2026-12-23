@@ -20,19 +20,61 @@ services:
     # Do NOT expose the port publicly in production.
     ports: !reset []
 
+  redis:
+    image: redis:7.4-alpine
+    container_name: trialbridge-redis
+    restart: always
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - backend
+
   api:
     image: ghcr.io/pranavgaikwad007/trialbridge-api:${APP_VERSION:?APP_VERSION must be set}
     restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       APP_ENV: production
       DEBUG: "false"
       LOG_LEVEL: INFO
       UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
+      SYNC_SCHEDULER_ENABLED: "false"
+      RATE_LIMIT_BACKEND: redis
+      REDIS_URL: redis://redis:6379/0
       CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS must be set for production}
       ADMIN_ALLOW_DEV_OPEN: "false"
       PATIENT_ALLOW_DEV_OPEN: "false"
     # Do NOT expose the API port directly — traffic flows through the reverse proxy.
     ports: !reset []
+
+  sync-worker:
+    image: ghcr.io/pranavgaikwad007/trialbridge-api:${APP_VERSION:?APP_VERSION must be set}
+    container_name: trialbridge-sync-worker
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - ../.env
+    environment:
+      APP_ENV: production
+      DEBUG: "false"
+      LOG_LEVEL: INFO
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-trialbridge}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-trialbridge}
+      SYNC_SCHEDULER_ENABLED: "true"
+      ADMIN_ALLOW_DEV_OPEN: "false"
+      PATIENT_ALLOW_DEV_OPEN: "false"
+    command: ["python", "-m", "app.worker"]
+    networks:
+      - backend
 
   web:
     image: ghcr.io/pranavgaikwad007/trialbridge-web:${APP_VERSION:?APP_VERSION must be set}

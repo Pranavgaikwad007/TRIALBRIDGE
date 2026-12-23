@@ -2,10 +2,13 @@
 
 import {
   Bookmark,
+  Building2,
   ClipboardList,
   LayoutDashboard,
+  MessageSquare,
   Search,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   UserRound,
@@ -20,8 +23,11 @@ const APP_NAV = [
   { href: '/app/profile', label: 'Patient profile', icon: UserRound },
   { href: '/app/medical', label: 'Medical information', icon: ClipboardList },
   { href: '/app/matches', label: 'Matching results', icon: Sparkles },
+  { href: '/app/enquiries', label: 'Enquiries', icon: MessageSquare },
   { href: '/app/saved', label: 'Saved trials', icon: Bookmark },
   { href: '/trials', label: 'Trial discovery', icon: Search },
+  { href: '/app/institution', label: 'Research centre', icon: Building2 },
+  { href: '/app/admin', label: 'Admin ops', icon: ShieldCheck },
   { href: '/app/settings', label: 'Settings', icon: Settings },
 ];
 

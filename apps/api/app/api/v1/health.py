@@ -107,6 +107,21 @@ def health_ready(
         checks["database"] = "error"
         overall_ok = False
 
+    # Optional vector store check (only required when ChromaDB is explicitly configured).
+    if settings.semantic_search_enabled and settings.vector_store_provider == "chroma":
+        try:
+            from app.api.deps import get_vector_store
+
+            store = get_vector_store(settings)
+            _ = store.count()
+            checks["vector_store"] = "ok"
+        except Exception:
+            logger.exception("Readiness: vector store check failed")
+            checks["vector_store"] = "error"
+            overall_ok = False
+    else:
+        checks["vector_store"] = f"skipped ({settings.vector_store_provider})"
+
     if not overall_ok:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

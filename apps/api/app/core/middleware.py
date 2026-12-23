@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hmac
+import logging
 import threading
 import time
 from collections import defaultdict, deque
+from typing import Any
 
 from fastapi import Request, status
 from fastapi.responses import JSONResponse
@@ -13,6 +15,8 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.responses import Response
 
 from app.core.config import Settings
+
+logger = logging.getLogger(__name__)
 
 CSRF_COOKIE_NAME = "tb_csrf"
 CSRF_HEADER_NAME = "X-CSRF-Token"
@@ -30,13 +34,19 @@ _CSRF_EXEMPT_PATHS = frozenset(
     }
 )
 
+# Atomic fixed-window counter script for Redis (shared across API workers).
+_REDIS_RATE_LIMIT_LUA = """
+local current = redis.call('INCR', KEYS[1])
+if current == 1 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+local ttl = redis.call('TTL', KEYS[1])
+return {current, ttl}
+"""
+
 
 class InMemoryRateLimiter:
-    """Thread-safe sliding-window rate limiter (per process).
-
-    For multi-worker production deployments, replace with a shared Redis-backed
-    limiter behind an API gateway.
-    """
+    """Thread-safe sliding-window rate limiter (per process, dev/single-worker)."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -60,6 +70,53 @@ class InMemoryRateLimiter:
             self._buckets.clear()
 
 
+class RedisRateLimiter:
+    """Atomic Redis-backed rate limiter shared across multiple API workers."""
+
+    def __init__(self, redis_client: Any, *, fail_open: bool = False) -> None:
+        self._client = redis_client
+        self._fail_open = fail_open
+
+    def allow(self, key: str, *, limit: int, window_seconds: int) -> tuple[bool, int]:
+        namespaced = f"tb:rl:{key}"
+        try:
+            count, ttl = self._client.eval(_REDIS_RATE_LIMIT_LUA, 1, namespaced, window_seconds)
+            retry_after = max(1, int(ttl if ttl and ttl > 0 else window_seconds))
+            if int(count) > limit:
+                return False, retry_after
+            return True, 0
+        except Exception as exc:
+            logger.error("Redis rate limiter unavailable error=%s", type(exc).__name__)
+            if self._fail_open:
+                return True, 0
+            return False, max(1, min(window_seconds, 10))
+
+
+def build_rate_limiter(settings: Settings) -> InMemoryRateLimiter | RedisRateLimiter:
+    """Build the configured rate limiter backend."""
+    if settings.rate_limit_backend == "redis" and settings.redis_url:
+        try:
+            import redis  # type: ignore[import-not-found]
+
+            client = redis.Redis.from_url(
+                settings.redis_url,
+                socket_connect_timeout=2,
+                socket_timeout=2,
+                decode_responses=True,
+            )
+            return RedisRateLimiter(client, fail_open=settings.rate_limit_fail_open)
+        except Exception as exc:
+            logger.error("Failed to initialize Redis rate limiter error=%s", type(exc).__name__)
+            if not settings.rate_limit_fail_open:
+                return RedisRateLimiter(_UnavailableRedisClient(), fail_open=False)
+    return rate_limiter
+
+
+class _UnavailableRedisClient:
+    def eval(self, *_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("Redis client unavailable")
+
+
 rate_limiter = InMemoryRateLimiter()
 
 
@@ -69,6 +126,7 @@ class SecurityMiddleware(BaseHTTPMiddleware):
     def __init__(self, app, settings: Settings) -> None:
         super().__init__(app)
         self._settings = settings
+        self._limiter = build_rate_limiter(settings)
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         # 1. Request body size limit (protect against payload-flooding DoS).
@@ -85,7 +143,7 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         if self._settings.rate_limit_enabled and path.startswith("/api/v1/auth/"):
             client_host = request.client.host if request.client else "unknown"
             key = f"auth:{client_host}:{path}"
-            allowed, retry_after = rate_limiter.allow(
+            allowed, retry_after = self._limiter.allow(
                 key,
                 limit=self._settings.auth_rate_limit_requests,
                 window_seconds=self._settings.auth_rate_limit_window_seconds,
@@ -101,12 +159,19 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         if (
             request.method not in _SAFE_METHODS
             and path not in _CSRF_EXEMPT_PATHS
-            and (request.cookies.get(ACCESS_COOKIE_NAME) or request.cookies.get(REFRESH_COOKIE_NAME))
+            and (
+                request.cookies.get(ACCESS_COOKIE_NAME)
+                or request.cookies.get(REFRESH_COOKIE_NAME)
+            )
             and not request.headers.get("authorization")
         ):
             csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME)
             csrf_header = request.headers.get(CSRF_HEADER_NAME)
-            if not csrf_cookie or not csrf_header or not hmac.compare_digest(csrf_cookie, csrf_header):
+            if (
+                not csrf_cookie
+                or not csrf_header
+                or not hmac.compare_digest(csrf_cookie, csrf_header)
+            ):
                 return JSONResponse(
                     status_code=status.HTTP_403_FORBIDDEN,
                     content={"detail": "CSRF verification failed."},
