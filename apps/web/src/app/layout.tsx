@@ -19,6 +19,10 @@ export const metadata: Metadata = {
     'registry',
   ],
   robots: { index: true, follow: true },
+  icons: {
+    icon: '/icon.svg',
+    shortcut: '/icon.svg',
+  },
   openGraph: {
     title: 'TrialBridge — Bridging patients and clinical research',
     description:

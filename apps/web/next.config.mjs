@@ -13,12 +13,22 @@ const nextConfig = {
   async rewrites() {
     // Optional same-origin proxy to the backend. When NEXT_PUBLIC_API_BASE_URL is
     // not set, the browser calls `/api/proxy/*`, which the Next.js server forwards
-    // to TRIALBRIDGE_API_ORIGIN. This avoids CORS entirely in development.
-    const origin = process.env.TRIALBRIDGE_API_ORIGIN ?? 'http://localhost:8000';
+    // to TRIALBRIDGE_API_ORIGIN. Using this proxy in production (e.g. on Vercel)
+    // keeps cookies and CSRF tokens same-origin so third-party cookie blocking
+    // never breaks authentication.
+    const origin = (process.env.TRIALBRIDGE_API_ORIGIN ?? 'http://localhost:8000').replace(
+      /\/+$/,
+      '',
+    );
     return [
       {
         source: '/api/proxy/:path*',
         destination: `${origin}/:path*`,
+      },
+      {
+        // Prevent 404s from browsers requesting /favicon.ico directly.
+        source: '/favicon.ico',
+        destination: '/icon.svg',
       },
     ];
   },
