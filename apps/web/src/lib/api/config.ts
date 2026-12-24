@@ -7,10 +7,8 @@
  *     backend origin. This avoids CORS entirely during local development.
  */
 
-export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL ?? '/api/proxy').replace(
-  /\/+$/,
-  '',
-);
+const _rawApiBaseUrl = (process.env.NEXT_PUBLIC_API_BASE_URL ?? '').trim();
+export const API_BASE_URL = (_rawApiBaseUrl || '/api/proxy').replace(/\/+$/, '');
 
 /**
  * The patient-data API key is held in `sessionStorage` (cleared when the tab
@@ -38,6 +36,9 @@ export const CLINICAL_SAFETY_DISCLAIMER =
 
 export const HOSPITAL_AVAILABILITY_NOTICE =
   'Hospital-level participant availability is UNVERIFIED unless confirmed through an authorised source. A registry recruitment status does not confirm that any hospital site has an open slot.';
+
+export const HOSPITAL_AVAILABILITY_NOTICE_SUMMARY =
+  'Recruitment status is based on public clinical trial registry data. It does not guarantee that a hospital or research centre currently has open slots. Please confirm availability directly with the study site.';
 
 export const SYNTHETIC_DATA_NOTICE =
   'This build is for development and demonstration only. Use synthetic profiles — never submit real patient information.';

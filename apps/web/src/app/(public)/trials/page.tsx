@@ -15,17 +15,19 @@ export const metadata: Metadata = {
 export default function TrialsPage() {
   return (
     <div className="container space-y-8 py-10 lg:py-14">
-      <PageHeader
-        eyebrow="Clinical trial discovery"
-        title="Explore Clinical Trials"
-        description={
-          <p>
-            Search public registry records in your own words. Results show the registry recruitment
-            status, study phase, location and when the record was last updated.
-          </p>
-        }
-      />
-      <HospitalAvailabilityNotice />
+      <div className="space-y-4">
+        <PageHeader
+          eyebrow="Clinical trial discovery"
+          title="Explore Clinical Trials"
+          description={
+            <p>
+              Search public registry records in your own words. Results show the registry recruitment
+              status, study phase, location and when the record was last updated.
+            </p>
+          }
+        />
+        <HospitalAvailabilityNotice variant="compact" />
+      </div>
       <Suspense fallback={<ResultListSkeleton />}>
         <DiscoveryView />
       </Suspense>
