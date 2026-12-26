@@ -1,8 +1,10 @@
 'use client';
 
-import { NextIntlClientProvider } from 'next-intl';
-import { useTranslations } from 'next-intl';
+import { Globe } from 'lucide-react';
+import { NextIntlClientProvider, useTranslations } from 'next-intl';
 import * as React from 'react';
+
+import { cn } from '@/lib/utils';
 
 export type Locale = 'en' | 'hi' | 'mr';
 const messages = {
@@ -27,13 +29,39 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
   </LocaleContext.Provider>;
 }
 
-export function LanguageSelector() {
+export function LanguageSelector({
+  inverted = false,
+  className,
+}: {
+  inverted?: boolean;
+  className?: string;
+} = {}) {
   const { locale, setLocale } = React.useContext(LocaleContext);
   const t = useTranslations();
-  return <label className="flex items-center gap-2 px-4 py-2 text-sm">
-    {t('language')}
-    <select value={locale} onChange={(event) => setLocale(event.target.value as Locale)} className="rounded border border-border bg-background p-1">
-      <option value="en">English</option><option value="hi">हिन्दी</option><option value="mr">मराठी</option>
-    </select>
-  </label>;
+  return (
+    <label
+      className={cn(
+        'inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors',
+        inverted
+          ? 'border-white/15 bg-white/5 text-slate-300'
+          : 'border-border bg-card text-muted-foreground',
+        className,
+      )}
+    >
+      <Globe className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
+      <span>{t('language')}</span>
+      <select
+        value={locale}
+        onChange={(event) => setLocale(event.target.value as Locale)}
+        className={cn(
+          'cursor-pointer rounded bg-transparent pr-1 text-xs font-medium outline-none',
+          inverted ? 'text-white [&>option]:text-slate-900' : 'text-foreground',
+        )}
+      >
+        <option value="en">English</option>
+        <option value="hi">हिन्दी</option>
+        <option value="mr">मराठी</option>
+      </select>
+    </label>
+  );
 }

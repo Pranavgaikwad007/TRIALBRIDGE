@@ -36,8 +36,8 @@ export function TrialCard({ trial, className }: { trial: TrialCardData; classNam
   const updated = trial.registryLastUpdatedRaw ?? trial.registryLastUpdatedDate;
 
   return (
-    <Card className={className}>
-      <article className="flex flex-col gap-3 p-5">
+    <Card className={className ? `${className} transition-all duration-200 hover:border-royal/25 hover:shadow-raised` : 'transition-all duration-200 hover:border-royal/25 hover:shadow-raised'}>
+      <article className="flex flex-col gap-3 p-6">
         <div className="flex flex-wrap items-center gap-2">
           <RegistryStatusBadge status={trial.recruitmentStatus} />
           {phase ? <Badge variant="outline">{phase}</Badge> : null}
@@ -50,10 +50,10 @@ export function TrialCard({ trial, className }: { trial: TrialCardData; classNam
           ) : null}
         </div>
 
-        <h3 className="text-base font-semibold leading-snug tracking-tight">
+        <h3 className="font-serif text-xl font-medium leading-snug tracking-[-0.015em]">
           <Link
             href={trialHref(trial)}
-            className="rounded-sm text-foreground underline-offset-4 hover:text-primary hover:underline focus-visible:outline-none"
+            className="rounded-sm text-royal-night underline-offset-4 hover:text-royal hover:underline focus-visible:outline-none"
           >
             {trial.title}
           </Link>

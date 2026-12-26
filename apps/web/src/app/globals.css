@@ -3,67 +3,63 @@
 @tailwind utilities;
 
 /*
- * TrialBridge design tokens.
+ * TrialBridge design tokens — Premium Clinical-Tech UI.
  *
- * Visual direction: premium healthcare SaaS. Warm white / soft neutral
- * backgrounds, deep teal-navy primary, restrained green accents, clear
- * typography, rounded-but-restrained geometry and subtle shadows.
+ * Palette: porcelain white & soft sky-blue surfaces, rich royal blue primary,
+ * deep obsidian-navy ink, restrained turquoise healthcare/AI accent, and
+ * accessible three-state outcome colours.
  *
  * Values are space-separated HSL triplets consumed as `hsl(var(--token))`.
  */
 @layer base {
   :root {
-    /* Typography: a clean, widely available stack (no network font fetch). */
-    --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
-      Arial, 'Noto Sans', sans-serif;
-
     /* Surfaces */
-    --background: 40 33% 99%; /* warm white */
-    --foreground: 205 45% 12%; /* deep navy-ink */
+    --background: 220 33% 99%;
+    --foreground: 224 47% 10%;
     --card: 0 0% 100%;
-    --card-foreground: 205 45% 12%;
+    --card-foreground: 224 47% 10%;
     --popover: 0 0% 100%;
-    --popover-foreground: 205 45% 12%;
+    --popover-foreground: 224 47% 10%;
 
-    /* Brand: deep teal-navy */
-    --primary: 193 78% 22%;
+    /* Brand: rich royal blue */
+    --primary: 224 79% 49%;
     --primary-foreground: 0 0% 100%;
-    --primary-muted: 193 40% 95%;
+    --primary-muted: 222 86% 96%;
 
-    /* Secondary: soft teal-tinted neutral */
-    --secondary: 194 28% 95%;
-    --secondary-foreground: 199 55% 20%;
+    /* Secondary: crisp sky-tinted neutral */
+    --secondary: 220 36% 96%;
+    --secondary-foreground: 224 44% 18%;
 
-    /* Accent: subtle green */
-    --accent: 155 48% 38%;
+    /* Accent: refined turquoise for healthcare & AI highlights */
+    --accent: 176 74% 34%;
     --accent-foreground: 0 0% 100%;
-    --accent-soft: 150 40% 94%;
+    --accent-soft: 175 58% 94%;
 
     /* Neutral */
-    --muted: 198 20% 95%;
-    --muted-foreground: 203 16% 42%;
-    --border: 197 22% 89%;
-    --input: 197 22% 86%;
-    --ring: 193 70% 30%;
+    --muted: 220 24% 95%;
+    --muted-foreground: 222 14% 42%;
+    --border: 220 24% 90%;
+    --input: 220 22% 86%;
+    --ring: 224 79% 49%;
 
     /* Destructive */
-    --destructive: 0 68% 46%;
+    --destructive: 0 70% 48%;
     --destructive-foreground: 0 0% 100%;
 
     /* Three-state outcome palette (never a clinical verdict) */
-    --outcome-match: 155 48% 34%;
-    --outcome-match-soft: 150 45% 94%;
-    --outcome-match-foreground: 158 60% 18%;
+    --outcome-match: 142 56% 32%;
+    --outcome-match-soft: 138 56% 94%;
+    --outcome-match-foreground: 144 62% 18%;
 
-    --outcome-conflict: 12 70% 45%;
-    --outcome-conflict-soft: 18 75% 95%;
-    --outcome-conflict-foreground: 12 70% 25%;
+    --outcome-conflict: 8 72% 46%;
+    --outcome-conflict-soft: 12 80% 95%;
+    --outcome-conflict-foreground: 8 70% 26%;
 
-    --outcome-unknown: 41 78% 40%;
-    --outcome-unknown-soft: 43 90% 95%;
-    --outcome-unknown-foreground: 33 70% 22%;
+    --outcome-unknown: 38 82% 42%;
+    --outcome-unknown-soft: 42 94% 94%;
+    --outcome-unknown-foreground: 32 76% 22%;
 
-    --radius: 0.75rem;
+    --radius: 0.875rem;
   }
 
   * {
@@ -76,9 +72,15 @@
   }
 
   body {
-    @apply bg-background text-foreground antialiased;
+    @apply bg-background font-sans text-foreground antialiased;
     font-feature-settings: 'cv11', 'ss01';
     text-rendering: optimizeLegibility;
+    overflow-x: hidden;
+  }
+
+  /* Subtle editorial serif refinement */
+  .font-serif {
+    font-optical-sizing: auto;
   }
 
   /* Visible, consistent focus states for keyboard users. */
@@ -112,5 +114,16 @@
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
     border-width: 0;
+  }
+
+  /* Delicate architectural dot-grid for editorial & dashboard previews */
+  .bg-dot-grid {
+    background-image: radial-gradient(rgb(26 74 226 / 0.12) 1px, transparent 1px);
+    background-size: 20px 20px;
+  }
+
+  .bg-dot-grid-light {
+    background-image: radial-gradient(rgb(255 255 255 / 0.16) 1px, transparent 1px);
+    background-size: 22px 22px;
   }
 }

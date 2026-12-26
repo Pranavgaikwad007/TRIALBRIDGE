@@ -42,12 +42,12 @@ export function CentreCard({
   return (
     <Card
       className={cn(
-        'transition-colors',
+        'transition-all duration-200 hover:border-royal/25 hover:shadow-raised',
         selected && 'border-primary ring-1 ring-primary/30',
         className,
       )}
     >
-      <article className="flex flex-col gap-3 p-5">
+      <article className="flex flex-col gap-3 p-6">
         <div className="flex flex-wrap items-center gap-2">
           <VerificationBadge status={site.verification_status} />
           <AvailabilityBadge status={site.hospital_availability_status} />
@@ -60,10 +60,10 @@ export function CentreCard({
           {!hasCoords ? <Badge variant="muted">Coordinates unavailable</Badge> : null}
         </div>
 
-        <h3 className="text-base font-semibold leading-snug tracking-tight">
+        <h3 className="font-serif text-xl font-medium leading-snug tracking-[-0.015em]">
           <Link
             href={href}
-            className="rounded-sm text-foreground underline-offset-4 hover:text-primary hover:underline focus-visible:outline-none"
+            className="rounded-sm text-royal-night underline-offset-4 hover:text-royal hover:underline focus-visible:outline-none"
           >
             {name}
           </Link>

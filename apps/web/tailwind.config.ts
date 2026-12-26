@@ -1,14 +1,14 @@
 import type { Config } from 'tailwindcss';
 
 /**
- * TrialBridge design system.
+ * TrialBridge design system — Premium Clinical-Tech UI.
  *
- * Premium healthcare SaaS direction: warm-white / soft-neutral backgrounds,
- * a deep teal-navy primary, restrained green accents, clear typography,
- * rounded-but-restrained corners and subtle shadows.
+ * Inspired by high-contrast editorial SaaS aesthetics: crisp porcelain white
+ * surfaces, rich royal blue & deep obsidian-navy anchors, soft sky-blue tints,
+ * restrained turquoise accents for AI/clinical signals, meadow-green landscape
+ * notes, elegant serif display headings, and clean modern sans-serif UI text.
  *
- * All colours are exposed as CSS variables (`src/app/globals.css`) so components
- * consume semantic tokens rather than raw hex values.
+ * All semantic colours resolve from CSS variables (`src/app/globals.css`).
  */
 const config: Config = {
   darkMode: ['class'],
@@ -66,6 +66,21 @@ const config: Config = {
           DEFAULT: 'hsl(var(--destructive))',
           foreground: 'hsl(var(--destructive-foreground))',
         },
+        // Brand palette helpers for editorial sections & hero
+        royal: {
+          DEFAULT: '#1A4AE2',
+          deep: '#10329E',
+          night: '#0A1328',
+          soft: '#EEF3FE',
+        },
+        meadow: {
+          DEFAULT: '#489835',
+          soft: '#EAF6E6',
+        },
+        turquoise: {
+          DEFAULT: '#14A39B',
+          soft: '#E6F7F6',
+        },
         // Outcome colours for the three-state evaluation system.
         match: {
           DEFAULT: 'hsl(var(--outcome-match))',
@@ -84,17 +99,20 @@ const config: Config = {
         },
       },
       borderRadius: {
+        xl: 'calc(var(--radius) + 4px)',
         lg: 'var(--radius)',
-        md: 'calc(var(--radius) - 2px)',
-        sm: 'calc(var(--radius) - 4px)',
+        md: 'calc(var(--radius) - 4px)',
+        sm: 'calc(var(--radius) - 6px)',
       },
       fontFamily: {
         sans: ['var(--font-sans)', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+        serif: ['var(--font-serif)', 'Georgia', 'Cambria', 'Times New Roman', 'serif'],
       },
       boxShadow: {
-        card: '0 1px 2px 0 rgb(15 42 58 / 0.04), 0 1px 3px 0 rgb(15 42 58 / 0.06)',
-        raised: '0 4px 12px -2px rgb(15 42 58 / 0.08), 0 2px 6px -2px rgb(15 42 58 / 0.05)',
-        overlay: '0 12px 32px -8px rgb(15 42 58 / 0.16)',
+        card: '0 1px 2px 0 rgb(10 19 40 / 0.04), 0 4px 16px -4px rgb(10 19 40 / 0.05)',
+        raised: '0 12px 32px -8px rgb(10 19 40 / 0.12), 0 2px 8px -2px rgb(10 19 40 / 0.06)',
+        overlay: '0 24px 64px -16px rgb(10 19 40 / 0.28)',
+        editorial: '0 28px 70px -20px rgb(10 25 75 / 0.35), 0 0 0 1px rgb(255 255 255 / 0.18)',
       },
       keyframes: {
         'accordion-down': {
@@ -106,14 +124,19 @@ const config: Config = {
           to: { height: '0' },
         },
         'fade-in': {
-          from: { opacity: '0', transform: 'translateY(4px)' },
+          from: { opacity: '0', transform: 'translateY(8px)' },
           to: { opacity: '1', transform: 'translateY(0)' },
+        },
+        'float-slow': {
+          '0%, 100%': { transform: 'translateY(0)' },
+          '50%': { transform: 'translateY(-4px)' },
         },
       },
       animation: {
         'accordion-down': 'accordion-down 0.2s ease-out',
         'accordion-up': 'accordion-up 0.2s ease-out',
-        'fade-in': 'fade-in 0.3s ease-out both',
+        'fade-in': 'fade-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both',
+        'float-slow': 'float-slow 6s ease-in-out infinite',
       },
     },
   },

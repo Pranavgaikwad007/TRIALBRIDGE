@@ -97,19 +97,23 @@ function GuardMessage({
   action: React.ReactNode;
 }) {
   return (
-    <Card className="mx-auto max-w-xl">
-      <CardContent className="flex flex-col items-start gap-4 p-8">
-        <span className="grid size-11 place-items-center rounded-full bg-primary-muted text-primary">
+    <Card className="mx-auto max-w-xl rounded-3xl border-border bg-white shadow-raised">
+      <CardContent className="flex flex-col items-start gap-5 p-8 sm:p-10">
+        <span className="grid size-12 place-items-center rounded-2xl bg-royal-soft text-royal">
           <Icon className="size-5" aria-hidden="true" />
         </span>
-        <div className="space-y-1.5">
-          <p className="text-xs font-semibold uppercase tracking-wide text-primary">{eyebrow}</p>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">{title}</h1>
+        <div className="space-y-2">
+          <p className="inline-flex items-center gap-2 rounded-full border border-border bg-secondary/50 px-3 py-0.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-royal">
+            {eyebrow}
+          </p>
+          <h1 className="font-serif text-2xl font-normal tracking-[-0.015em] text-royal-night sm:text-3xl">
+            {title}
+          </h1>
           <p className="text-sm leading-relaxed text-muted-foreground">{description}</p>
         </div>
         {action}
-        <p className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
-          <ShieldAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+        <p className="flex items-start gap-2 rounded-xl border border-border bg-[#F8FAFE] p-3 text-xs leading-relaxed text-muted-foreground">
+          <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-turquoise" aria-hidden="true" />
           <span>
             Development build — use synthetic information only. TrialBridge is not a diagnosis tool
             and does not determine clinical trial eligibility.
