@@ -1,6 +1,7 @@
 'use client';
 
-import { AlertCircle, RefreshCw, type LucideIcon } from 'lucide-react';
+import { AlertCircle, LogIn, RefreshCw, type LucideIcon } from 'lucide-react';
+import Link from 'next/link';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -12,8 +13,8 @@ import { cn } from '@/lib/utils';
  * Consistent error presentation for any failed query.
  *
  * The message is derived from the backend's generic `detail` string only — no
- * patient information is ever surfaced. Authorisation failures get tailored
- * guidance because the fix is different (connect/repair patient access).
+ * patient information is ever surfaced. Authentication (401) and authorisation
+ * (403) failures show accurate guidance matching cookie-based JWT auth.
  */
 export function QueryErrorState({
   error,
@@ -25,25 +26,45 @@ export function QueryErrorState({
   className?: string;
 }) {
   const apiError = error instanceof ApiError ? error : null;
-  const isAuthIssue = apiError?.status === 401 || apiError?.status === 403;
+  const isUnauthenticated = apiError?.status === 401;
+  const isForbidden = apiError?.status === 403;
 
   return (
     <Alert variant="destructive" className={cn(className)}>
       <AlertCircle aria-hidden="true" />
-      <AlertTitle>{apiError?.title ?? 'Something went wrong'}</AlertTitle>
+      <AlertTitle>
+        {isUnauthenticated
+          ? 'Sign in required'
+          : isForbidden
+            ? 'Insufficient permissions'
+            : apiError?.title ?? 'Something went wrong'}
+      </AlertTitle>
       <AlertDescription>
         <p>
-          {isAuthIssue
-            ? 'Patient access is required for this information. Connect or refresh your patient access key in Settings.'
-            : apiError?.detail ??
-              'The request could not be completed. Please try again in a moment.'}
+          {isUnauthenticated
+            ? 'Please sign in with an authorised TrialBridge account to view this information.'
+            : isForbidden
+              ? apiError?.detail ||
+                'Your account does not have permission to access this resource.'
+              : apiError?.detail ??
+                'The request could not be completed. Please try again in a moment.'}
         </p>
-        {onRetry ? (
-          <Button variant="outline" size="sm" className="mt-3" onClick={() => onRetry()}>
-            <RefreshCw aria-hidden="true" />
-            Try again
-          </Button>
-        ) : null}
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {isUnauthenticated ? (
+            <Button asChild variant="outline" size="sm">
+              <Link href="/login">
+                <LogIn aria-hidden="true" />
+                Sign in
+              </Link>
+            </Button>
+          ) : null}
+          {onRetry ? (
+            <Button variant="outline" size="sm" onClick={() => onRetry()}>
+              <RefreshCw aria-hidden="true" />
+              Try again
+            </Button>
+          ) : null}
+        </div>
       </AlertDescription>
     </Alert>
   );

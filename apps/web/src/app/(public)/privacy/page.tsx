@@ -85,14 +85,19 @@ export default function PrivacyPage() {
           </h2>
           <div className="max-w-3xl space-y-3 text-sm leading-relaxed text-muted-foreground">
             <p>
-              Patient information is held on the TrialBridge backend behind a separate patient-data
-              access key, distinct from administrative access. The key is stored in your browser’s
-              session storage and clears when the tab is closed.
+              Patient accounts authenticate with Argon2-hashed passwords, short-lived HttpOnly JWT
+              access/refresh cookies, CSRF double-submit protection, and role-based ownership checks
+              enforced on the backend. Consent choices are recorded independently and can be
+              withdrawn from Account &amp; Privacy at any time.
+            </p>
+            <p>
+              For service-to-service workflows without a user session, the backend also supports a
+              separate scoped <code className="font-mono text-xs">X-Patient-API-Key</code> header,
+              distinct from administrative credentials.
             </p>
             <p className="font-medium text-foreground">
-              Important limitation: this build has no verified user accounts or per-person
-              authorisation yet. The access key is a development safeguard, not a substitute for
-              real authentication, and it must not be used with real patient information.
+              Pilot reminder: this deployment is for demonstration and supervised evaluation with
+              synthetic profiles only — never submit real patient information.
             </p>
           </div>
         </section>

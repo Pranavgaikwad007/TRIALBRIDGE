@@ -1,31 +1,35 @@
 'use client';
 
-import { KeyRound, ShieldAlert, UserRoundPlus } from 'lucide-react';
+import { KeyRound, LogIn, ShieldAlert, UserRoundPlus } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useAuth } from '@/lib/hooks/use-auth';
 import { usePatientSession } from '@/lib/hooks/use-session';
 
 /**
- * Client-side route protection for the patient workspace.
+ * Client-side access gate for the patient workspace (`/app/*`).
  *
- * Patient information lives only behind the `/app` routes, and every patient
- * route is wrapped so it cannot render patient data until a patient-data key is
- * connected. The session lives in `sessionStorage`, so this guard must run on
- * the client: it renders a neutral skeleton until the first client effect so the
- * server and client markup agree during hydration.
+ * Accepts either:
+ *  - An authenticated user session backed by HttpOnly JWT cookies (`useAuth`), OR
+ *  - A legacy/service-to-service `X-Patient-API-Key` stored in `sessionStorage`.
+ *
+ * All authorization and ownership checks remain strictly enforced server-side.
+ * Renders a neutral skeleton until hydration completes so server and client
+ * markup stay consistent.
  */
 export function PatientAccessGate({
   children,
   requireProfile = true,
 }: {
   children: React.ReactNode;
-  /** When true, also require an active patient profile (not just a key). */
+  /** When true, also require an active patient profile to be selected. */
   requireProfile?: boolean;
 }) {
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
   const { isConnected, hasProfile } = usePatientSession();
   const [mounted, setMounted] = React.useState(false);
 
@@ -33,27 +37,43 @@ export function PatientAccessGate({
     setMounted(true);
   }, []);
 
-  if (!mounted) {
+  if (!mounted || (authLoading && !isConnected)) {
     return (
       <div className="space-y-4" aria-busy="true" aria-live="polite">
-        <span className="sr-only">Checking patient access…</span>
+        <span className="sr-only">Checking session…</span>
         <Skeleton className="h-8 w-56" />
         <Skeleton className="h-40 w-full" />
       </div>
     );
   }
 
-  if (!isConnected) {
+  const hasAccess = isAuthenticated || isConnected;
+
+  if (!hasAccess) {
     return (
       <GuardMessage
-        icon={KeyRound}
-        eyebrow="Patient access required"
-        title="Connect patient access to continue"
-        description="This workspace shows information you provide about yourself. Add your patient-data access key in Settings to open it. Nothing is displayed until access is connected."
+        icon={LogIn}
+        eyebrow="Sign in required"
+        title="Sign in to access your patient workspace"
+        description="Sign in with your TrialBridge account to build a profile, save evaluations, and compare your information against published clinical trial criteria. Service callers may alternatively connect a scoped patient-data key in Settings."
         action={
-          <Button asChild>
-            <Link href="/app/settings">Go to Settings</Link>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button asChild variant="dark" className="rounded-full px-6">
+              <Link href="/login">
+                <LogIn className="size-4" aria-hidden="true" />
+                Sign in
+              </Link>
+            </Button>
+            <Button asChild variant="outline" className="rounded-full px-6">
+              <Link href="/register">Create account</Link>
+            </Button>
+            <Button asChild variant="ghost" size="sm" className="rounded-full text-muted-foreground">
+              <Link href="/app/settings">
+                <KeyRound className="size-3.5" aria-hidden="true" />
+                Use API key
+              </Link>
+            </Button>
+          </div>
         }
       />
     );
@@ -65,14 +85,14 @@ export function PatientAccessGate({
         icon={UserRoundPlus}
         eyebrow="No profile selected"
         title="Build a patient profile to continue"
-        description="Matching, saved results and your medical workspace all relate to a patient profile. Create one to get started — you can edit it at any time."
+        description="Matching, saved results, and your medical workspace all relate to a patient profile. Create one to get started — you can update it at any time."
         action={
           <div className="flex flex-wrap gap-2">
-            <Button asChild>
+            <Button asChild variant="dark" className="rounded-full px-6">
               <Link href="/app/profile/onboarding">Build a profile</Link>
             </Button>
-            <Button asChild variant="outline">
-              <Link href="/app/settings">I already have a profile</Link>
+            <Button asChild variant="outline" className="rounded-full px-6">
+              <Link href="/app/settings">Select existing profile ID</Link>
             </Button>
           </div>
         }

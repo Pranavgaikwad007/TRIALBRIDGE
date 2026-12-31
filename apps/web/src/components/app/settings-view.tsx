@@ -14,12 +14,12 @@ import { Label } from '@/components/ui/label';
 import { usePatientSession } from '@/lib/hooks/use-session';
 
 /**
- * Patient access settings.
+ * Workspace access & profile selection settings.
  *
- * The backend protects patient-data routes with an `X-Patient-API-Key` scope.
- * This screen is where the person connects that key and selects the profile
- * their workspace should show. It is a *development scaffold*: the backend has
- * no per-user identity yet, so this key is not real authentication.
+ * Primary authentication uses TrialBridge user accounts backed by secure
+ * HttpOnly JWT cookies (`/login` and `/register`). This screen also supports
+ * selecting an active patient profile ID and connecting an optional scoped
+ * `X-Patient-API-Key` for legacy or service-to-service workflows.
  */
 export function SettingsView() {
   const { apiKey, patientId, isConnected, hasProfile, connect, disconnect } = usePatientSession();
@@ -51,16 +51,24 @@ export function SettingsView() {
     <div className="mx-auto max-w-3xl space-y-8">
       <PageHeader
         eyebrow="Settings"
-        title="Patient access"
-        description="TrialBridge keeps your information behind a patient-data key. The key is held only in this browser tab and is cleared when the tab closes."
+        title="Workspace & profile access"
+        description="Signed-in TrialBridge users authenticate with secure HttpOnly cookies and do not need an API key. Use this page to switch your active profile ID or connect an optional service access key."
       />
 
-      <Alert variant="warning">
+      <Alert variant="info">
         <ShieldAlert aria-hidden="true" />
-        <AlertTitle>Development build — not real authentication</AlertTitle>
+        <AlertTitle>Primary sign-in uses HttpOnly JWT cookies</AlertTitle>
         <AlertDescription>
-          The backend does not yet issue per-user credentials, so this key is a development
-          scaffold rather than a secure sign-in. Do not enter real patient information.
+          If you are a patient or coordinator,{' '}
+          <Link href="/login" className="font-medium underline underline-offset-4">
+            sign in with your account
+          </Link>{' '}
+          and manage sessions and consent under{' '}
+          <Link href="/app/account" className="font-medium underline underline-offset-4">
+            Account &amp; privacy
+          </Link>
+          . The optional key field below is intended only for legacy/service-to-service access.
+          Always use synthetic profiles during this pilot.
         </AlertDescription>
       </Alert>
 
@@ -111,7 +119,7 @@ export function SettingsView() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <Button type="submit" disabled={!keyInput.trim() && !isConnected}>
+              <Button type="submit" disabled={!keyInput.trim() && !idInput.trim() && !isConnected}>
                 <ShieldCheck aria-hidden="true" />
                 {isConnected ? 'Update access' : 'Connect'}
               </Button>
