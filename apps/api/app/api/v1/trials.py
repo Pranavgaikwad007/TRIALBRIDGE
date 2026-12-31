@@ -30,6 +30,11 @@ router = APIRouter(prefix="/trials", tags=["trials"])
     summary="List normalized clinical trials",
 )
 def list_trials(
+    q: str | None = Query(
+        default=None,
+        max_length=200,
+        description="Optional keyword query matched against ID, title, summary, conditions, and sites.",
+    ),
     status_filter: RecruitmentStatus | None = Query(
         default=None,
         alias="status",
@@ -48,6 +53,7 @@ def list_trials(
     """Return a paginated list of normalized public clinical trials."""
     service = TrialService(db)
     return service.list_trials(
+        query=q,
         status=status_filter.value if status_filter else None,
         country=country,
         city=city,
