@@ -236,7 +236,7 @@ class SecurityMiddleware(BaseHTTPMiddleware):
     ) -> Response:
         duration_ms = (time.perf_counter() - started) * 1000.0
         route_obj = request.scope.get("route")
-        route_template = getattr(route_obj, "path", request.url.path)
+        route_template = getattr(route_obj, "path", None) or "<unmatched>"
         metrics.record_http_request(
             method=request.method,
             route=route_template,

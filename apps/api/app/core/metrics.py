@@ -24,6 +24,16 @@ class OperationalErrorEntry:
     request_id: str | None
 
 
+def _escape_prometheus_label(value: str) -> str:
+    """Escape a Prometheus label value per the text exposition format."""
+    return (
+        value.replace("\\", "\\\\")
+        .replace("\n", "\\n")
+        .replace("\r", "")
+        .replace('"', '\\"')
+    )
+
+
 class OperationalMetrics:
     """Thread-safe in-process metrics collector."""
 
@@ -120,16 +130,21 @@ class OperationalMetrics:
         ]
         with self._lock:
             for (method, route, status_class), count in sorted(self._http_requests.items()):
+                esc_method = _escape_prometheus_label(method)
+                esc_route = _escape_prometheus_label(route)
+                esc_status = _escape_prometheus_label(status_class)
                 lines.append(
-                    f'trialbridge_http_requests_total{{method="{method}",'
-                    f'route="{route}",status="{status_class}"}} {count}'
+                    f'trialbridge_http_requests_total{{method="{esc_method}",'
+                    f'route="{esc_route}",status="{esc_status}"}} {count}'
                 )
             lines.append("# HELP trialbridge_http_request_duration_ms_sum Total HTTP latency ms.")
             lines.append("# TYPE trialbridge_http_request_duration_ms_sum counter")
             for (method, route), total_ms in sorted(self._http_duration_sum_ms.items()):
+                esc_method = _escape_prometheus_label(method)
+                esc_route = _escape_prometheus_label(route)
                 lines.append(
-                    f'trialbridge_http_request_duration_ms_sum{{method="{method}",'
-                    f'route="{route}"}} {total_ms:.2f}'
+                    f'trialbridge_http_request_duration_ms_sum{{method="{esc_method}",'
+                    f'route="{esc_route}"}} {total_ms:.2f}'
                 )
             for name, count in sorted(self._counters.items()):
                 safe_name = name.replace("-", "_")
