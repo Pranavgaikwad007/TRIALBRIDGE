@@ -31,16 +31,36 @@ POSTGRES_PORT="${POSTGRES_PORT:-5432}"
 POSTGRES_DB="${POSTGRES_DB:-trialbridge}"
 POSTGRES_USER="${POSTGRES_USER:-trialbridge}"
 
+# Validate SQL identifiers to prevent injection into psql commands.
+if [[ ! "${POSTGRES_DB}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    echo "[restore] ERROR: Invalid POSTGRES_DB identifier." >&2
+    exit 1
+fi
+if [[ ! "${POSTGRES_USER}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    echo "[restore] ERROR: Invalid POSTGRES_USER identifier." >&2
+    exit 1
+fi
+
 if [ ! -f "${BACKUP_FILE}" ]; then
     echo "[restore] ERROR: backup file not found: ${BACKUP_FILE}" >&2
     exit 1
 fi
 
-# Decrypt if the file is GPG-encrypted.
+# Decrypt if the file is GPG-encrypted, ensuring temp file cleanup on any exit.
 WORK_FILE="${BACKUP_FILE}"
+TEMP_DECRYPTED=""
+cleanup() {
+    if [ -n "${TEMP_DECRYPTED}" ] && [ -f "${TEMP_DECRYPTED}" ]; then
+        rm -f "${TEMP_DECRYPTED}"
+    fi
+}
+trap cleanup EXIT
+
 if [[ "${BACKUP_FILE}" == *.gpg ]]; then
     echo "[restore] Decrypting GPG-encrypted backup..."
-    WORK_FILE="${BACKUP_FILE%.gpg}"
+    TEMP_DECRYPTED=$(mktemp)
+    chmod 600 "${TEMP_DECRYPTED}"
+    WORK_FILE="${TEMP_DECRYPTED}"
     gpg --batch --yes --decrypt --output "${WORK_FILE}" "${BACKUP_FILE}"
 fi
 
