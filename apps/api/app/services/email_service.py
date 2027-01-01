@@ -14,11 +14,16 @@ import smtplib
 import time
 from dataclasses import dataclass
 from email.message import EmailMessage
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from app.core.config import Settings
 
 logger = logging.getLogger(__name__)
+
+
+def _sanitize_header(value: str) -> str:
+    """Strip CR/LF characters from header values to prevent header injection."""
+    return " ".join(value.replace("\r", " ").replace("\n", " ").split())
 
 
 @dataclass(frozen=True)
@@ -38,6 +43,9 @@ class EmailService:
 
     def _build_link(self, path: str, token: str) -> str:
         base = self._settings.frontend_base_url.rstrip("/")
+        parsed = urlsplit(base)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ValueError("FRONTEND_BASE_URL must use an http or https URL.")
         return f"{base}{path}?token={quote(token, safe='')}"
 
     def _send_smtp(self, *, to_email: str, subject: str, body: str) -> None:
@@ -45,9 +53,11 @@ class EmailService:
         if not host:
             raise RuntimeError("SMTP_HOST is not configured.")
         msg = EmailMessage()
-        msg["Subject"] = subject
-        msg["From"] = f"{self._settings.email_from_name} <{self._settings.email_from_address}>"
-        msg["To"] = to_email
+        msg["Subject"] = _sanitize_header(subject)
+        safe_from_name = _sanitize_header(self._settings.email_from_name)
+        safe_from_addr = _sanitize_header(self._settings.email_from_address)
+        msg["From"] = f"{safe_from_name} <{safe_from_addr}>"
+        msg["To"] = _sanitize_header(to_email)
         msg.set_content(body)
 
         with smtplib.SMTP(
