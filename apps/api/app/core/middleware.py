@@ -170,6 +170,9 @@ class SecurityMiddleware(BaseHTTPMiddleware):
                     return self._finalize_response(response, request, req_id, corr_id, started)
 
             # 3. CSRF double-submit verification for cookie-authenticated unsafe requests.
+            auth_header = request.headers.get("authorization", "")
+            scheme, _, bearer_token = auth_header.partition(" ")
+            has_bearer_auth = scheme.lower() == "bearer" and bool(bearer_token.strip())
             if (
                 request.method not in _SAFE_METHODS
                 and path not in _CSRF_EXEMPT_PATHS
@@ -177,7 +180,7 @@ class SecurityMiddleware(BaseHTTPMiddleware):
                     request.cookies.get(ACCESS_COOKIE_NAME)
                     or request.cookies.get(REFRESH_COOKIE_NAME)
                 )
-                and not request.headers.get("authorization")
+                and not has_bearer_auth
             ):
                 csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME)
                 csrf_header = request.headers.get(CSRF_HEADER_NAME)
