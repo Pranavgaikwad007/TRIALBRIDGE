@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import re
 import threading
 import time
 from collections import defaultdict, deque
@@ -27,6 +28,14 @@ ACCESS_COOKIE_NAME = "tb_access"
 REFRESH_COOKIE_NAME = "tb_refresh"
 
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+_SAFE_TRACE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def _safe_trace_id(raw_value: str | None, fallback: str) -> str:
+    """Validate inbound request/correlation IDs to prevent header and log injection."""
+    if raw_value and _SAFE_TRACE_ID_RE.fullmatch(raw_value.strip()):
+        return raw_value.strip()
+    return fallback
 _CSRF_EXEMPT_PATHS = frozenset(
     {
         "/api/v1/auth/login",
@@ -132,8 +141,8 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         self._limiter = build_rate_limiter(settings)
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        req_id = request.headers.get("x-request-id") or uuid4().hex
-        corr_id = request.headers.get("x-correlation-id") or req_id
+        req_id = _safe_trace_id(request.headers.get("x-request-id"), uuid4().hex)
+        corr_id = _safe_trace_id(request.headers.get("x-correlation-id"), req_id)
         req_token = request_id_var.set(req_id)
         corr_token = correlation_id_var.set(corr_id)
         started = time.perf_counter()
