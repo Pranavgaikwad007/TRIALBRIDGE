@@ -60,10 +60,10 @@ class IssuedSession:
 
 
 def resolve_jwt_secret(settings: Settings) -> str:
-    """Resolve the JWT signing secret, failing closed in production if unset."""
+    """Resolve the JWT signing secret, failing closed in deployed environments if unset."""
     if settings.auth_jwt_secret:
         return settings.auth_jwt_secret
-    if settings.app_env == "production":
+    if settings.is_deployed:
         raise AuthError(
             "Authentication is unavailable until AUTH_JWT_SECRET is configured.",
             status_code=503,
@@ -212,7 +212,7 @@ class AuthService:
         )
         preview = (
             raw_verify
-            if self._settings.auth_expose_dev_tokens and not self._settings.is_production
+            if self._settings.auth_expose_dev_tokens and not self._settings.is_deployed
             else None
         )
         self._audit.record(
@@ -458,7 +458,7 @@ class AuthService:
                 PURPOSE_PASSWORD_RESET,
                 timedelta(minutes=self._settings.auth_password_reset_minutes),
             )
-            if self._settings.auth_expose_dev_tokens and not self._settings.is_production:
+            if self._settings.auth_expose_dev_tokens and not self._settings.is_deployed:
                 preview = raw
             self._audit.record(
                 action="auth.password_reset_requested",

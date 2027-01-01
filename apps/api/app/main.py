@@ -89,6 +89,9 @@ def create_app() -> FastAPI:
             "Hospital-level participant availability remains UNVERIFIED unless "
             "confirmed through an authorised source."
         ),
+        docs_url=None if settings.is_production else "/docs",
+        redoc_url=None if settings.is_production else "/redoc",
+        openapi_url=None if settings.is_production else "/openapi.json",
         lifespan=lifespan,
     )
 
@@ -97,7 +100,7 @@ def create_app() -> FastAPI:
     if settings.cors_origins:
         allowed_origins = (
             [origin for origin in settings.cors_origins if origin != "*"]
-            if settings.is_production
+            if settings.is_deployed
             else settings.cors_origins
         )
         if allowed_origins:

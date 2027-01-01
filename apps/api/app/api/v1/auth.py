@@ -57,7 +57,7 @@ def _set_auth_cookies(response: Response, issued: IssuedSession, settings: Setti
     secure = (
         settings.auth_cookie_secure
         if settings.auth_cookie_secure is not None
-        else settings.is_production
+        else settings.is_deployed
     )
     response.set_cookie(
         key=ACCESS_COOKIE_NAME,

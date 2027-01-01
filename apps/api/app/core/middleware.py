@@ -254,7 +254,7 @@ class SecurityMiddleware(BaseHTTPMiddleware):
             "Permissions-Policy", "camera=(), microphone=(), geolocation=(self)"
         )
         response.headers.setdefault("Cache-Control", "no-store")
-        if self._settings.is_production:
+        if self._settings.is_deployed:
             response.headers.setdefault(
                 "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
             )

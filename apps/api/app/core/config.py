@@ -353,6 +353,10 @@ class Settings(BaseSettings):
         return self.app_env == "production"
 
     @property
+    def is_deployed(self) -> bool:
+        return self.app_env in ("production", "staging")
+
+    @property
     def is_sqlite(self) -> bool:
         return self.database_url.startswith("sqlite")
 
