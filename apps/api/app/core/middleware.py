@@ -60,14 +60,30 @@ return {current, ttl}
 class InMemoryRateLimiter:
     """Thread-safe sliding-window rate limiter (per process, dev/single-worker)."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, max_keys: int = 10_000) -> None:
         self._lock = threading.Lock()
+        self._max_keys = max(100, max_keys)
         self._buckets: dict[str, deque[float]] = defaultdict(deque)
+
+    def _prune(self, cutoff: float) -> None:
+        stale_keys = [k for k, v in self._buckets.items() if not v or v[-1] <= cutoff]
+        for k in stale_keys:
+            self._buckets.pop(k, None)
+        if len(self._buckets) >= self._max_keys:
+            # Evict the oldest bucket(s) so memory stays strictly bounded.
+            oldest = sorted(
+                self._buckets.items(), key=lambda item: item[1][-1] if item[1] else 0.0
+            )
+            excess = len(self._buckets) - self._max_keys + 1
+            for k, _ in oldest[:excess]:
+                self._buckets.pop(k, None)
 
     def allow(self, key: str, *, limit: int, window_seconds: int) -> tuple[bool, int]:
         now = time.monotonic()
         cutoff = now - window_seconds
         with self._lock:
+            if key not in self._buckets and len(self._buckets) >= self._max_keys:
+                self._prune(cutoff)
             bucket = self._buckets[key]
             while bucket and bucket[0] <= cutoff:
                 bucket.popleft()
