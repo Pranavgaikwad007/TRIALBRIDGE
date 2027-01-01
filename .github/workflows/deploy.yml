@@ -135,14 +135,25 @@ jobs:
           DEPLOY_HOST: ${{ secrets.STAGING_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.STAGING_DEPLOY_USER }}
           DEPLOY_SSH_KEY: ${{ secrets.STAGING_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.STAGING_DEPLOY_KNOWN_HOSTS }}
         run: |
           echo "Deploying version ${APP_VERSION} to staging"
-          # Write the SSH key to a temp file (never log it).
+          # Write the SSH key and known_hosts to temp files (never log them).
           KEY_FILE=$(mktemp)
-          echo "${DEPLOY_SSH_KEY}" > "${KEY_FILE}"
+          KNOWN_HOSTS_FILE=$(mktemp)
+          trap 'rm -f "${KEY_FILE}" "${KNOWN_HOSTS_FILE}"' EXIT
+          printf '%s\n' "${DEPLOY_SSH_KEY}" > "${KEY_FILE}"
           chmod 600 "${KEY_FILE}"
+          if [ -z "${DEPLOY_KNOWN_HOSTS}" ]; then
+            echo "STAGING_DEPLOY_KNOWN_HOSTS secret must be configured." >&2
+            exit 1
+          fi
+          printf '%s\n' "${DEPLOY_KNOWN_HOSTS}" > "${KNOWN_HOSTS_FILE}"
+          chmod 600 "${KNOWN_HOSTS_FILE}"
           # Pull and restart containers on the remote staging host.
-          ssh -i "${KEY_FILE}" -o StrictHostKeyChecking=no \
+          ssh -i "${KEY_FILE}" \
+              -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="${KNOWN_HOSTS_FILE}" \
               "${DEPLOY_USER}@${DEPLOY_HOST}" \
               "APP_VERSION=${APP_VERSION} \
                docker compose \
@@ -154,7 +165,6 @@ jobs:
                  -f /opt/trialbridge/infrastructure/docker-compose.yml \
                  -f /opt/trialbridge/infrastructure/docker-compose.prod.yml \
                up -d --remove-orphans"
-          rm -f "${KEY_FILE}"
 
       - name: Verify staging health
         env:
@@ -191,12 +201,23 @@ jobs:
           DEPLOY_HOST: ${{ secrets.PROD_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.PROD_DEPLOY_USER }}
           DEPLOY_SSH_KEY: ${{ secrets.PROD_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.PROD_DEPLOY_KNOWN_HOSTS }}
         run: |
           echo "Deploying version ${APP_VERSION} to production"
           KEY_FILE=$(mktemp)
-          echo "${DEPLOY_SSH_KEY}" > "${KEY_FILE}"
+          KNOWN_HOSTS_FILE=$(mktemp)
+          trap 'rm -f "${KEY_FILE}" "${KNOWN_HOSTS_FILE}"' EXIT
+          printf '%s\n' "${DEPLOY_SSH_KEY}" > "${KEY_FILE}"
           chmod 600 "${KEY_FILE}"
-          ssh -i "${KEY_FILE}" -o StrictHostKeyChecking=no \
+          if [ -z "${DEPLOY_KNOWN_HOSTS}" ]; then
+            echo "PROD_DEPLOY_KNOWN_HOSTS secret must be configured." >&2
+            exit 1
+          fi
+          printf '%s\n' "${DEPLOY_KNOWN_HOSTS}" > "${KNOWN_HOSTS_FILE}"
+          chmod 600 "${KNOWN_HOSTS_FILE}"
+          ssh -i "${KEY_FILE}" \
+              -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="${KNOWN_HOSTS_FILE}" \
               "${DEPLOY_USER}@${DEPLOY_HOST}" \
               "APP_VERSION=${APP_VERSION} \
                docker compose \
@@ -208,7 +229,6 @@ jobs:
                  -f /opt/trialbridge/infrastructure/docker-compose.yml \
                  -f /opt/trialbridge/infrastructure/docker-compose.prod.yml \
                up -d --remove-orphans"
-          rm -f "${KEY_FILE}"
 
       - name: Verify production health
         env:
