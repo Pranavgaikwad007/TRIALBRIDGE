@@ -7,6 +7,7 @@ subjective usability/reliability input and is NEVER treated as clinical validati
 from __future__ import annotations
 
 import threading
+from collections import OrderedDict
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Literal
@@ -48,9 +49,10 @@ class FeedbackItem:
 class FeedbackStore:
     """Bounded in-memory store for pilot feedback (no medical data)."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, max_items: int = 500) -> None:
         self._lock = threading.Lock()
-        self._items: dict[str, FeedbackItem] = {}
+        self._max_items = max(1, max_items)
+        self._items: OrderedDict[str, FeedbackItem] = OrderedDict()
 
     def submit(
         self, *, category: FeedbackCategory, summary: str, severity: FeedbackSeverity
@@ -63,6 +65,8 @@ class FeedbackStore:
         )
         with self._lock:
             self._items[item.id] = item
+            while len(self._items) > self._max_items:
+                self._items.popitem(last=False)
         return asdict(item)
 
     def list_all(self) -> list[dict]:
