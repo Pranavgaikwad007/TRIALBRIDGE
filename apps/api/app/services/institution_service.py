@@ -12,12 +12,14 @@ Design constraints enforced here:
 
 from __future__ import annotations
 
+import hmac
 import logging
 from datetime import UTC, timedelta
 
 from sqlalchemy.orm import Session
 
-from app.core.auth_crypto import generate_opaque_token, hash_token
+from app.core.auth_crypto import generate_opaque_token, hash_token, normalize_email
+from app.models.auth import UserAccount
 from app.models.base import generate_uuid, utc_now
 from app.models.eligibility import PatientProfile
 from app.models.enums import (
@@ -303,6 +305,7 @@ class InstitutionService:
         raw_token: str,
         *,
         accepting_user_id: str,
+        accepting_user_email: str | None = None,
     ) -> InstitutionMembership:
         token_hash = hash_token(raw_token)
         inv = self._repo.get_invitation_by_token_hash(token_hash)
@@ -323,11 +326,34 @@ class InstitutionService:
             self._repo.save_invitation(inv)
             raise InstitutionError("This invitation has expired.", status_code=410)
 
-        # Prevent duplicate membership.
+        # Require the institution to remain verified before accepting invitations.
+        inst = self.get_institution(inv.institution_id)
+        _ensure_verified(inst)
+
+        # Prevent invitation hijacking: accepting user's email must match invited_email.
+        resolved_email = accepting_user_email
+        if resolved_email is None:
+            accepting_user = self._db.get(UserAccount, accepting_user_id)
+            resolved_email = accepting_user.email if accepting_user is not None else None
+        if not resolved_email or not hmac.compare_digest(
+            normalize_email(resolved_email), normalize_email(inv.invited_email)
+        ):
+            raise InstitutionError(
+                "This invitation was issued to a different email address.",
+                status_code=403,
+            )
+
+        # Prevent duplicate membership at this institution or active membership elsewhere.
         existing = self._repo.get_membership(inv.institution_id, accepting_user_id)
         if existing:
             raise InstitutionError(
                 "You already have a membership at this institution.", status_code=409
+            )
+        active_other = self._repo.get_active_membership_for_user(accepting_user_id)
+        if active_other is not None:
+            raise InstitutionError(
+                "You already belong to another active research institution.",
+                status_code=409,
             )
 
         inv.status = "ACCEPTED"

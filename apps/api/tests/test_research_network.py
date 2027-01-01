@@ -299,13 +299,39 @@ class TestStaffManagement:
         _inv, raw_token = svc.invite_staff(
             inst,
             inviter_user_id=owner.id,
-            invited_email="staff@hospital.com",
+            invited_email=staff_user.email,
             role=InstitutionStaffRole.RESEARCH_COORDINATOR.value,
         )
-        membership = svc.accept_invitation(raw_token, accepting_user_id=staff_user.id)
+        membership = svc.accept_invitation(
+            raw_token,
+            accepting_user_id=staff_user.id,
+            accepting_user_email=staff_user.email,
+        )
         assert membership.user_id == staff_user.id
         assert membership.role == InstitutionStaffRole.RESEARCH_COORDINATOR.value
         assert membership.status == InstitutionMembershipStatus.ACTIVE.value
+
+    def test_invitation_email_mismatch_rejected(self, db_session: Session) -> None:
+        owner = _make_user(db_session)
+        attacker = _make_user(db_session)
+        inst = _make_institution(db_session, owner.id, verified=True)
+        _make_membership(
+            db_session, inst.id, owner.id, InstitutionStaffRole.INSTITUTION_ADMIN.value
+        )
+        svc = InstitutionService(db_session)
+        _inv, raw_token = svc.invite_staff(
+            inst,
+            inviter_user_id=owner.id,
+            invited_email="intended-staff@hospital.com",
+            role=InstitutionStaffRole.INSTITUTION_ADMIN.value,
+        )
+        with pytest.raises(InstitutionError) as exc_info:
+            svc.accept_invitation(
+                raw_token,
+                accepting_user_id=attacker.id,
+                accepting_user_email=attacker.email,
+            )
+        assert exc_info.value.status_code == 403
 
     def test_expired_invitation_rejected(self, db_session: Session) -> None:
         from app.models.institution import InstitutionInvitation

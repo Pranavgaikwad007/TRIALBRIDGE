@@ -277,7 +277,11 @@ def accept_invitation(
     db: Session = Depends(get_db),
 ):
     try:
-        membership = svc.accept_invitation(body.token, accepting_user_id=current.user.id)
+        membership = svc.accept_invitation(
+            body.token,
+            accepting_user_id=current.user.id,
+            accepting_user_email=current.user.email,
+        )
         db.commit()
         db.refresh(membership)
         return membership
