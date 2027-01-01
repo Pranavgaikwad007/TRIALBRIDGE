@@ -175,8 +175,16 @@ def get_trial_eligibility_criteria(
     that cannot be interpreted with confidence are kept with ``requires_review``
     and evaluate to UNKNOWN rather than being force-fit into a wrong structure.
     """
+    if use_llm:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "LLM-assisted extraction requires administrative access via "
+                "POST /api/v1/trials/{registry_id}/eligibility-criteria/extract."
+            ),
+        )
     response = service.criteria_for_registry_id(
-        registry_id, registry_source=registry_source, use_llm=use_llm
+        registry_id, registry_source=registry_source, use_llm=False
     )
     if response is None:
         raise HTTPException(
